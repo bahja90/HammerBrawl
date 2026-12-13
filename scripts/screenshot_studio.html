@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Hammer Brawl v0.22 Screenshot Studio</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #080a12; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Rounded', 'Avenir Next', sans-serif; color: #fff; }
+  .screen { position: relative; width: 100vw; height: 100vh; overflow: hidden; display: none; }
+  .screen.active { display: block; }
+  .bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .vignette { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(9,11,20,0.28) 0%, rgba(9,11,20,0.48) 50%, rgba(8,10,18,0.92) 100%); }
+  .glass { background: rgba(13,17,30,0.80); backdrop-filter: blur(18px); border: 2px solid rgba(255,209,102,0.55); border-radius: 26px; box-shadow: 0 24px 64px rgba(0,0,0,0.6); }
+
+  /* Shot 1: Title Menu */
+  .top-bar-menu { position: absolute; top: 22px; left: 48px; right: 48px; display: flex; align-items: center; justify-content: space-between; z-index: 5; }
+  .pill-badge { padding: 8px 16px; border-radius: 999px; background: rgba(13,17,30,0.82); border: 1.5px solid rgba(255,209,102,0.5); font-weight: 900; font-size: 16px; color: #ffd166; }
+  .menu-layout { position: absolute; left: 48px; right: 48px; top: 94px; bottom: 38px; display: flex; gap: 28px; align-items: center; justify-content: space-between; z-index: 4; }
+  .menu-left { width: 49%; padding: 26px; }
+  .crest-row { display: flex; align-items: center; gap: 18px; margin-bottom: 16px; }
+  .crest { width: 88px; height: 88px; border-radius: 22px; border: 3px solid #ffb703; box-shadow: 0 0 24px rgba(255,183,3,0.65); object-fit: cover; }
+  .title-gold { font-size: 46px; font-weight: 900; line-height: 1; background: linear-gradient(180deg, #fff 0%, #fff3b0 55%, #ffb703 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .tagline { font-size: 14px; font-weight: 900; letter-spacing: 2px; color: #ffd166; margin-top: 6px; }
+  .desc { font-size: 17px; line-height: 1.48; color: rgba(255,255,255,0.88); margin-bottom: 16px; }
+  .rule-pills { display: flex; gap: 10px; margin-bottom: 18px; }
+  .rpill { padding: 7px 14px; border-radius: 999px; background: rgba(255,209,102,0.16); color: #ffd166; font-weight: 800; font-size: 14px; }
+  .name-box { background: rgba(0,0,0,0.55); border: 1.5px solid rgba(255,209,102,0.4); border-radius: 14px; padding: 12px 16px; font-size: 20px; font-weight: 800; width: 72%; margin-bottom: 14px; }
+  .gc-row { display: flex; gap: 10px; align-items: center; }
+  .gc-pill { padding: 7px 14px; border-radius: 999px; background: rgba(0,0,0,0.58); border: 1px solid rgba(255,255,255,0.22); font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+  .dot-green { width: 10px; height: 10px; border-radius: 50%; background: #2ec4b6; }
+  .friends-pill { padding: 7px 16px; border-radius: 999px; background: #64dfdf; color: #080a12; font-weight: 900; font-size: 14px; }
+  .menu-right { width: 47%; display: flex; flex-direction: column; gap: 14px; }
+  .mode-btn { display: flex; align-items: center; gap: 16px; padding: 18px 20px; border-radius: 20px; background: rgba(18,23,37,0.88); border: 2px solid var(--accent); }
+  .mode-icon { width: 56px; height: 56px; border-radius: 15px; display: grid; place-items: center; font-size: 26px; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .mode-title { font-size: 20px; font-weight: 900; }
+  .mode-sub { font-size: 14px; color: rgba(255,255,255,0.72); margin-top: 2px; }
+
+  /* Shot 2: War Room */
+  .war-wrap { position: absolute; inset: 14px 28px; display: flex; flex-direction: column; gap: 10px; z-index: 4; }
+  .war-header { display: flex; align-items: center; justify-content: space-between; }
+  .war-body { flex: 1; display: grid; grid-template-columns: 1.65fr 0.85fr; gap: 16px; min-height: 0; }
+  .roster-card { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .roster-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; flex: 1; }
+  .slot-card { background: rgba(18,23,37,0.9); border: 1.8px solid rgba(255,255,255,0.18); border-radius: 15px; padding: 7px 10px; display: flex; align-items: center; gap: 10px; }
+  .slot-card.me { border-color: #ffd166; box-shadow: 0 0 18px rgba(255,209,102,0.28); }
+  .portrait { width: 58px; height: 58px; border-radius: 14px; object-fit: cover; border: 2px solid #ffd166; flex-shrink: 0; }
+  .slot-name { font-size: 15px; font-weight: 900; }
+  .slot-sub { font-size: 12px; color: rgba(255,255,255,0.75); margin-top: 1px; }
+  .slot-hammer { font-size: 10.5px; color: #ffd166; font-weight: 800; margin-top: 2px; }
+  .right-card { padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
+  .world-preview { height: 124px; border-radius: 14px; overflow: hidden; border: 2px solid rgba(255,209,102,0.6); position: relative; }
+  .world-preview img { width: 100%; height: 100%; object-fit: cover; }
+  .world-preview-label { position: absolute; left: 12px; bottom: 8px; font-weight: 900; font-size: 17px; text-shadow: 0 2px 10px #000; }
+  .cta-start { width: 100%; padding: 13px; border-radius: 15px; text-align: center; background: linear-gradient(180deg, #fff3b0, #ffd166, #f59e0b); color: #080a12; font-size: 20px; font-weight: 900; letter-spacing: 1.8px; box-shadow: 0 10px 26px rgba(255,183,3,0.55); }
+  .seg-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .seg { text-align: center; padding: 7px 5px; border-radius: 10px; font-weight: 900; font-size: 12.5px; background: rgba(18,23,37,0.92); border: 1.5px solid rgba(255,255,255,0.16); }
+  .seg.on { background: linear-gradient(180deg, #fff3b0, #ffd166); color: #080a12; }
+
+  /* Shot 3 & 4: Full-screen live Canvas Battle */
+  canvas.battle-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+
+<!-- SHOT 1: TITLE MENU -->
+<div id="shot-1" class="screen active">
+  <img class="bg" src="../website/public/assets/key-art.jpg" />
+  <div class="vignette"></div>
+  <div class="top-bar-menu">
+    <div class="gc-row">
+      <div class="gc-pill"><span class="dot-green"></span> GC: Mohamed Alsir</div>
+      <div class="friends-pill">👥 Friends (4)</div>
+    </div>
+    <div style="display:flex;gap:10px">
+      <div class="pill-badge" style="color:#fff">🇬🇧 English ⌄</div>
+      <div class="pill-badge">v0.22</div>
+    </div>
+  </div>
+  <div class="menu-layout">
+    <div class="glass menu-left">
+      <div class="crest-row">
+        <img class="crest" src="../website/public/assets/crest.jpg" />
+        <div>
+          <div class="title-gold">HAMMER BRAWL</div>
+          <div class="tagline">22 ARABIAN HEROES • 5 WORLDS • 5 ELEMENTS</div>
+        </div>
+      </div>
+      <div class="desc">Battle up to 9 players (FFA or up to 3 custom teams) across 5 massive 6-tier worlds. Grab 5 Elemental Weapons, clash in choke points, and survive 10 hits (5 vs Elemental) to win.</div>
+      <div class="rule-pills">
+        <div class="rpill">👥 Up to 9P</div>
+        <div class="rpill">🦅 5 Ultimates</div>
+        <div class="rpill">🔥 5 Elements</div>
+        <div class="rpill">❤️ 10 HP</div>
+      </div>
+      <div style="display:flex;gap:10px;margin-bottom:14px">
+        <div style="flex:1;padding:9px 14px;border-radius:14px;background:rgba(56,189,248,0.18);border:1.5px solid rgba(56,189,248,0.65);font-weight:900;font-size:14px;color:#e0f2fe;display:flex;align-items:center;gap:8px">🥋 Training Dojo</div>
+        <div style="flex:1.25;padding:9px 14px;border-radius:14px;background:rgba(255,183,3,0.18);border:1.5px solid rgba(255,209,102,0.65);font-weight:900;font-size:14px;color:#fff3b0;display:flex;align-items:center;gap:8px">🗓️ Daily: Solar Chaos</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:14px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12)">
+        <img class="portrait" style="width:68px;height:68px" src="../website/public/assets/portraits/saudi.jpg" />
+        <div style="flex:1">
+          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;margin-bottom:5px;color:rgba(255,255,255,0.65)"><span>FIGHTER NAME</span><span style="color:#ffd166">🇸🇦 Royal Bisht Maul</span></div>
+          <div class="name-box" style="width:100%;margin-bottom:0">Mohamed Alsir</div>
+        </div>
+      </div>
+    </div>
+    <div class="menu-right">
+      <div class="mode-btn" style="--accent:#a855f7"><div class="mode-icon">🌍</div><div><div class="mode-title">ONLINE • GAME CENTER</div><div class="mode-sub">Play online up to 9P • Invite Codes, Friends &amp; Reconnect</div></div></div>
+      <div class="mode-btn" style="--accent:#ffb703"><div class="mode-icon">📡</div><div><div class="mode-title">HOST NEARBY ARENA</div><div class="mode-sub">Local Wi-Fi &amp; Bluetooth multiplayer (up to 9P w/ bots)</div></div></div>
+      <div class="mode-btn" style="--accent:#2a9df4"><div class="mode-icon">📶</div><div><div class="mode-title">JOIN NEARBY ARENA</div><div class="mode-sub">Discover &amp; join a friend's live room nearby</div></div></div>
+      <div class="mode-btn" style="--accent:#2ec4b6"><div class="mode-icon">🤖</div><div><div class="mode-title">SOLO BRAWL VS BOTS</div><div class="mode-sub">Fight up to 8 smart bots across all 5 huge worlds</div></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- SHOT 2: WAR ROOM LOBBY -->
+<div id="shot-2" class="screen">
+  <img class="bg" src="../website/public/assets/worlds/sahara.jpg" />
+  <div class="vignette"></div>
+  <div class="war-wrap">
+    <div class="war-header">
+      <div style="display:flex;align-items:center;gap:14px">
+        <div class="pill-badge" style="color:#fff">‹ MENU</div>
+        <img class="crest" style="width:52px;height:52px;border-radius:14px" src="../website/public/assets/crest.jpg" />
+        <div>
+          <div class="title-gold" style="font-size:32px">WAR ROOM</div>
+          <div class="tagline" style="font-size:12px;margin-top:2px">SAHARA CITADEL • 3 TEAMS • FIRST TO 3</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:10px">
+        <div class="pill-badge" style="background:#a855f7;color:#fff;border-color:rgba(255,255,255,0.4)">K7M-4Q2</div>
+        <div class="pill-badge" style="background:#64dfdf;color:#080a12">👥 Friends (4)</div>
+        <div class="pill-badge">👥 9/9</div>
+      </div>
+    </div>
+    <div class="war-body">
+      <div class="glass roster-card">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div style="display:flex;align-items:center;gap:14px">
+            <img class="portrait" style="width:68px;height:68px" src="../website/public/assets/portraits/saudi.jpg" />
+            <div>
+              <div style="font-size:22px;font-weight:900">Fahad <span style="font-size:13px;background:rgba(255,209,102,0.18);color:#ffd166;padding:3px 10px;border-radius:999px">"KAFU!"</span></div>
+              <div style="font-size:14px;color:#ffd166;font-weight:800;margin-top:3px">🇸🇦 Saudi • 🔨 Royal Bisht Maul</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <div class="pill-badge" style="font-size:13px">+ Bot</div>
+            <div class="pill-badge" style="font-size:13px;color:#64dfdf">Fill 9</div>
+            <div class="pill-badge" style="font-size:13px;color:#38bdf8">Balance</div>
+          </div>
+        </div>
+        <div class="roster-grid">
+          <div class="slot-card me"><img class="portrait" src="../website/public/assets/portraits/saudi.jpg" /><div><div class="slot-name">Fahad</div><div class="slot-sub">🇸🇦 Saudi</div><div class="slot-hammer">🔨 Royal Bisht Maul</div></div></div>
+          <div class="slot-card"><img class="portrait" src="../website/public/assets/portraits/sudanese.jpg" /><div><div class="slot-name">Othman</div><div class="slot-sub">🇸🇩 Sudanese</div><div class="slot-hammer">🔨 Nubian Ivory</div></div></div>
+          <div class="slot-card"><img class="portrait" src="../website/public/assets/portraits/kuwaiti.jpg" /><div><div class="slot-name">Jaber</div><div class="slot-sub">🇰🇼 Kuwaiti</div><div class="slot-hammer">🔨 Dhow Silver</div></div></div>
+          <div class="slot-card"><img class="portrait" src="../website/public/assets/portraits/egyptian.jpg" /><div><div class="slot-name">Tarek</div><div class="slot-sub">🇪🇬 Egyptian</div><div class="slot-hammer">🔨 Pharaoh Scarab</div></div></div>
+          <div class="slot-card"><img class="portrait" src="../website/public/assets/portraits/moroccan.jpg" /><div><div class="slot-name">Youssef</div><div class="slot-sub">🇲🇦 Moroccan</div><div class="slot-hammer">🔨 Zellige Emerald</div></div></div>
+          <div class="slot-card"><img class="portrait" src="../website/public/assets/portraits/qatari.jpg" /><div><div class="slot-name">Tamim</div><div class="slot-sub">🇶🇦 Qatari</div><div class="slot-hammer">🔨 Al-Adaam</div></div></div>
+          <div class="slot-card"><img class="portrait" src="../website/public/assets/portraits/syrian.jpg" /><div><div class="slot-name">Kareem</div><div class="slot-sub">🇸🇾 Syrian</div><div class="slot-hammer">🔨 Damascus Steel</div></div></div>
+          <div class="slot-card"><img class="portrait" src="../website/public/assets/portraits/algerian.jpg" /><div><div class="slot-name">Karim</div><div class="slot-sub">🇩🇿 Algerian</div><div class="slot-hammer">🔨 Atlas Burnous</div></div></div>
+          <div class="slot-card"><img class="portrait" src="../website/public/assets/portraits/iraqi.jpg" /><div><div class="slot-name">Ali</div><div class="slot-sub">🇮🇶 Iraqi</div><div class="slot-hammer">🔨 Babylon Lapis</div></div></div>
+        </div>
+      </div>
+      <div class="glass right-card">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:13px;font-weight:900;letter-spacing:2px;color:#ffd166">ARENA WORLD</span>
+            <span class="rpill" style="font-size:12px">▲▼ SWIPE</span>
+          </div>
+          <div class="world-preview" style="height:190px;box-shadow:0 12px 28px rgba(0,0,0,0.45)">
+            <img src="../website/public/assets/worlds/sahara.jpg" />
+            <div style="position:absolute;top:10px;left:12px;display:flex;gap:6px"><span style="background:#ffd166;color:#080a12;font-weight:900;font-size:12px;padding:3px 9px;border-radius:999px">4/5</span><span style="background:rgba(0,0,0,0.6);font-weight:800;font-size:11px;padding:3px 9px;border-radius:999px">6 TIERS</span></div>
+            <div style="position:absolute;right:10px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;background:rgba(0,0,0,0.52);padding:8px 6px;border-radius:999px">
+              <span style="font-size:11px">▲</span>
+              <span style="width:6px;height:6px;border-radius:999px;background:rgba(255,255,255,0.4)"></span>
+              <span style="width:6px;height:6px;border-radius:999px;background:rgba(255,255,255,0.4)"></span>
+              <span style="width:6px;height:6px;border-radius:999px;background:rgba(255,255,255,0.4)"></span>
+              <span style="width:6px;height:18px;border-radius:999px;background:#ffd166"></span>
+              <span style="width:6px;height:6px;border-radius:999px;background:rgba(255,255,255,0.4)"></span>
+              <span style="font-size:11px">▼</span>
+            </div>
+            <div class="world-preview-label">SAHARA CITADEL<div style="font-size:13px;color:#ffd166">🔥 ⚡ 🌊 🌪️ 👑 5 Elements</div></div>
+          </div>
+          <div style="font-size:12px;font-weight:900;letter-spacing:1.8px;color:rgba(255,255,255,0.65)">BATTLE MODE</div>
+          <div class="seg-row"><div class="seg">FFA</div><div class="seg">2 Teams</div><div class="seg on">3 Teams</div></div>
+          <div style="font-size:12px;font-weight:900;letter-spacing:1.8px;color:rgba(255,255,255,0.65)">PARTY PRESETS &amp; WAVE SIEGE</div>
+          <div class="seg-row"><div class="seg">💥 Ring-Out</div><div class="seg on" style="background:#64dfdf">🌊 Wave Siege</div><div class="seg">🏆 Bracket</div></div>
+        </div>
+        <div class="cta-start">🔨 START BRAWL</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SHOT 3: LIVE BATTLE NEON CYBERGRID (5 ELEMENTAL WEAPONS + NEW CONTROLS) -->
+<div id="shot-3" class="screen">
+  <canvas id="canvas-3" class="battle-canvas"></canvas>
+</div>
+
+<!-- SHOT 4: LIVE TEAM BATTLE SUNKEN ATLANTIS -->
+<div id="shot-4" class="screen">
+  <canvas id="canvas-4" class="battle-canvas"></canvas>
+</div>
+
+<script>
+function drawBattle(canvasId, cfg) {
+  const c = document.getElementById(canvasId);
+  c.width = window.innerWidth * 2;
+  c.height = window.innerHeight * 2;
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  const img = new Image();
+  img.onload = () => {
+    ctx.drawImage(img, 0, 0, W, H);
+    const vig = ctx.createLinearGradient(0, 0, 0, H);
+    vig.addColorStop(0, 'rgba(8,10,18,0.28)');
+    vig.addColorStop(1, 'rgba(8,10,18,0.52)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+
+    // Multi-level platforms
+    const plats = [
+      [0.04, 0.87, 0.92, 0.045, true],
+      [0.08, 0.66, 0.27, 0.032, true],
+      [0.65, 0.66, 0.27, 0.032, true],
+      [0.36, 0.52, 0.28, 0.028, false],
+      [0.12, 0.36, 0.24, 0.028, false],
+      [0.64, 0.36, 0.24, 0.028, false],
+      [0.38, 0.23, 0.24, 0.028, true],
+    ];
+    for (const [px, py, pw, ph, solid] of plats) {
+      ctx.save();
+      ctx.fillStyle = solid ? cfg.plat : `${cfg.accent}44`;
+      ctx.strokeStyle = solid ? cfg.accent : cfg.secondary;
+      ctx.lineWidth = 4;
+      ctx.shadowColor = cfg.accent;
+      ctx.shadowBlur = solid ? 14 : 24;
+      ctx.beginPath();
+      ctx.roundRect(px * W, py * H, pw * W, ph * H, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Elemental Pickup Sky Beam
+    const bx = W * 0.50, by = H * 0.43;
+    const beam = ctx.createLinearGradient(bx, by - 260, bx, by + 120);
+    beam.addColorStop(0, 'transparent');
+    beam.addColorStop(0.5, `${cfg.pickupColor}55`);
+    beam.addColorStop(1, 'transparent');
+    ctx.fillStyle = beam;
+    ctx.fillRect(bx - 42, by - 260, 84, 380);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, by, 44, 0, Math.PI * 2);
+    ctx.fillStyle = `${cfg.pickupColor}35`;
+    ctx.strokeStyle = cfg.pickupColor;
+    ctx.lineWidth = 5;
+    ctx.shadowColor = cfg.pickupColor;
+    ctx.shadowBlur = 32;
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '46px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(cfg.pickupEmoji, bx, by + 2);
+    ctx.font = '900 22px -apple-system, sans-serif';
+    ctx.fillStyle = '#fff8dc';
+    ctx.fillText(cfg.pickupName, bx, by - 62);
+    ctx.restore();
+
+    // Fighters clashing with Elemental Weapons & Outfit-Matched Hammers
+    for (const f of cfg.fighters) {
+      const fx = f.x * W, fy = f.y * H;
+      ctx.save();
+      ctx.translate(fx, fy);
+      if (f.aura) {
+        ctx.beginPath();
+        ctx.arc(0, 0, 68, 0, Math.PI * 2);
+        ctx.strokeStyle = f.aura;
+        ctx.lineWidth = 6;
+        ctx.shadowColor = f.aura;
+        ctx.shadowBlur = 24;
+        ctx.stroke();
+      }
+      // Body
+      ctx.fillStyle = f.robe;
+      ctx.strokeStyle = f.trim;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(-28, -12, 56, 54, 14);
+      ctx.fill();
+      ctx.stroke();
+      // Head
+      ctx.fillStyle = f.skin;
+      ctx.beginPath();
+      ctx.arc(0, -28, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = f.head;
+      ctx.beginPath();
+      ctx.roundRect(-26, -54, 52, 20, 10);
+      ctx.fill();
+      // Swing arc + weapon
+      if (f.arc) {
+        ctx.beginPath();
+        ctx.arc(0, 0, 112, f.facing > 0 ? -0.9 : Math.PI - 0.9, f.facing > 0 ? 0.9 : Math.PI + 0.9);
+        ctx.strokeStyle = f.arc;
+        ctx.lineWidth = 18;
+        ctx.shadowColor = f.arc;
+        ctx.shadowBlur = 30;
+        ctx.stroke();
+      }
+      ctx.save();
+      ctx.rotate(f.facing > 0 ? -0.35 : Math.PI + 0.35);
+      ctx.fillStyle = '#5c3a21';
+      ctx.fillRect(14, -6, 68, 12);
+      ctx.fillStyle = f.arc || f.hammer;
+      ctx.strokeStyle = f.trim;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(70, -28, 36, 56, 9);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      // 10-HP Segmented Bar & nameplate
+      ctx.fillStyle = 'rgba(10,13,22,0.85)';
+      ctx.beginPath();
+      ctx.roundRect(-50, -79, 100, 14, 5);
+      ctx.fill();
+      for (let p = 0; p < 10; p++) {
+        ctx.fillStyle = p < f.hp ? (f.hp <= 2 ? '#ff4d6d' : (f.teamColor || f.trim)) : 'rgba(255,255,255,0.20)';
+        ctx.fillRect(-46 + p * 9.4, -76, 7.6, 8);
+      }
+      ctx.font = '900 22px -apple-system, sans-serif';
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.fillText(f.label, 0, -88);
+      if (f.team) {
+        ctx.fillStyle = f.teamColor;
+        ctx.beginPath();
+        ctx.roundRect(-58, -138, 116, 28, 14);
+        ctx.fill();
+        ctx.font = '900 16px -apple-system, sans-serif';
+        ctx.fillStyle = '#fff';
+        ctx.fillText(f.team, 0, -119);
+      }
+      ctx.restore();
+    }
+
+    // Center clash shockwave
+    const sx = W * 0.48, sy = H * 0.62;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(sx, sy, 110, 0, Math.PI * 2);
+    ctx.strokeStyle = cfg.calloutColor;
+    ctx.lineWidth = 8;
+    ctx.shadowColor = cfg.calloutColor;
+    ctx.shadowBlur = 35;
+    ctx.stroke();
+    ctx.font = '900 48px -apple-system, sans-serif';
+    ctx.fillStyle = cfg.calloutColor;
+    ctx.textAlign = 'center';
+    ctx.fillText(cfg.callout, sx, sy - 118);
+    ctx.restore();
+
+    // Top HUD Strip
+    ctx.save();
+    // Active Elemental Weapon Pill (top-left)
+    ctx.fillStyle = 'rgba(0,0,0,0.74)';
+    ctx.strokeStyle = cfg.hudElemColor;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.roundRect(42, 34, 445, 74, 37);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '900 24px -apple-system, sans-serif';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(cfg.hudElemLabel, 72, 72);
+    ctx.fillStyle = cfg.hudElemColor;
+    ctx.beginPath();
+    ctx.roundRect(72, 84, 210, 10, 5);
+    ctx.fill();
+
+    // Tactical Mini-Map Radar (top-right)
+    ctx.fillStyle = 'rgba(0,0,0,0.68)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(W - 310, 34, 268, 152, 18);
+    ctx.fill();
+    ctx.stroke();
+    for (const f of cfg.fighters) {
+      ctx.fillStyle = f.teamColor || '#ffd166';
+      ctx.beginPath();
+      ctx.arc(W - 300 + f.x * 248, 44 + f.y * 132, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Bottom Touch Controls: LEFT JOYSTICK (Move + Drop) + RIGHT ERGONOMIC 3-BUTTON ARC (JUMP, SMASH, DASH)!
+    const jx = 178, jy = H - 170, jr = 104;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(jx, jy, jr, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+    ctx.lineWidth = 4;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(jx + 30, jy, 46, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.strokeStyle = 'rgba(255,209,102,0.85)';
+    ctx.lineWidth = 4;
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '900 18px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#64dfdf';
+    ctx.fillText('▼ DROP', jx, jy + 84);
+    ctx.restore();
+
+    // Right Ergonomic 3-Button Arc: JUMP + DASH + SMASH
+    const smx = W - 165, smy = H - 150;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(smx, smy, 90, 0, Math.PI * 2);
+    ctx.fillStyle = `${cfg.hudElemColor}55`;
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 4.5;
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '900 24px -apple-system, sans-serif';
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.fillText('🔨 SMASH', smx, smy + 6);
+
+    const jpx = W - 360, jpy = H - 154;
+    ctx.beginPath();
+    ctx.arc(jpx, jpy, 72, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(46,196,182,0.44)';
+    ctx.strokeStyle = 'rgba(114,239,221,0.85)';
+    ctx.lineWidth = 4;
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '900 21px -apple-system, sans-serif';
+    ctx.fillText('⬆ JUMP', jpx, jpy + 6);
+
+    const dx = W - 294, dy = H - 306;
+    ctx.beginPath();
+    ctx.arc(dx, dy, 64, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(72,202,228,0.42)';
+    ctx.strokeStyle = 'rgba(144,224,239,0.82)';
+    ctx.lineWidth = 4;
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '900 19px -apple-system, sans-serif';
+    ctx.fillText('⚡ DASH', dx, dy + 6);
+
+    // v0.20 Glowing Regional ULT Button (shown when Rage = 100%)
+    if (cfg.showUlt) {
+      const ux = W - 156, uy = H - 352;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(ux, uy, 72, 0, Math.PI * 2);
+      const ug = ctx.createRadialGradient(ux, uy, 8, ux, uy, 72);
+      ug.addColorStop(0, '#fff3b0');
+      ug.addColorStop(0.55, '#ffd166');
+      ug.addColorStop(1, '#ff4d6d');
+      ctx.fillStyle = ug;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 5;
+      ctx.shadowColor = '#ffd166';
+      ctx.shadowBlur = 32;
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '900 24px -apple-system, sans-serif';
+      ctx.fillStyle = '#080a12';
+      ctx.fillText('🦅 ULT', ux, uy + 8);
+      ctx.restore();
+    }
+    ctx.restore();
+  };
+  img.src = cfg.bg;
+}
+
+window.showShot = (n) => {
+  document.querySelectorAll('.screen').forEach((el) => el.classList.remove('active'));
+  document.getElementById(`shot-${n}`).classList.add('active');
+  if (n === 3) {
+    drawBattle('canvas-3', {
+      bg: '../website/public/assets/worlds/neon.jpg',
+      plat: '#1a1338', accent: '#00f5ff', secondary: '#ff2a85',
+      pickupColor: '#00f5ff', pickupEmoji: '⚡', pickupName: '⚡ STORM VOLT',
+      hudElemColor: '#ff4d29', hudElemLabel: '🔥 SOLAR INFERNO • 100% RAGE',
+      callout: '⚔️ HAMMER CLASH!', calloutColor: '#ffd166',
+      showUlt: true,
+      fighters: [
+        { x: 0.42, y: 0.62, facing: 1, hp: 9, robe: '#f8fafc', trim: '#ffd166', skin: '#d8a47f', head: '#d62828', hammer: '#1e1916', arc: '#ff4d29', aura: '#ff4d29', label: '🇸🇦 Fahad' },
+        { x: 0.56, y: 0.61, facing: -1, hp: 4, robe: '#1d4e89', trim: '#ffd166', skin: '#c68b59', head: '#b91c1c', hammer: '#1d4e89', arc: '#00f5ff', aura: '#00f5ff', label: '🇪🇬 Tarek' },
+        { x: 0.22, y: 0.31, facing: 1, hp: 7, robe: '#0f6b5b', trim: '#ffd166', skin: '#ce986c', head: '#d62828', hammer: '#0f6b5b', label: '🇲🇦 Youssef' },
+        { x: 0.77, y: 0.61, facing: -1, hp: 10, robe: '#ffffff', trim: '#e6b800', skin: '#6f4128', head: '#ffffff', hammer: '#c99a4b', label: '🇸🇩 Othman' },
+      ],
+    });
+  } else if (n === 4) {
+    drawBattle('canvas-4', {
+      bg: '../website/public/assets/worlds/atlantis.jpg',
+      plat: '#185c75', accent: '#80ffdb', secondary: '#00bbf9',
+      pickupColor: '#ffd166', pickupEmoji: '👑', pickupName: '👑 ROYAL ECLIPSE',
+      hudElemColor: '#10b981', hudElemLabel: '🌪️ EMERALD CYCLONE • K.O.!',
+      callout: '⛰️ ATLAS SHOCKWAVE!', calloutColor: '#34d399',
+      showUlt: true,
+      fighters: [
+        { x: 0.43, y: 0.61, facing: 1, hp: 10, robe: '#0f6b5b', trim: '#ffd166', skin: '#ce986c', head: '#d62828', hammer: '#0f6b5b', arc: '#10b981', aura: '#10b981', label: '🇲🇦 Youssef', team: '★ FALCONS', teamColor: '#ff4d6d' },
+        { x: 0.56, y: 0.61, facing: -1, hp: 6, robe: '#6b1d2f', trim: '#e9c46a', skin: '#e4b896', head: '#1f2430', hammer: '#6b1d2f', arc: '#0ea5e9', aura: '#0ea5e9', label: '🇸🇾 Kareem', team: 'WOLVES', teamColor: '#38bdf8' },
+        { x: 0.76, y: 0.31, facing: -1, hp: 9, robe: '#1b2845', trim: '#ffd166', skin: '#d5a07a', head: '#ffffff', hammer: '#1b2845', label: '🇦🇪 Zayed', team: '★ FALCONS', teamColor: '#ff4d6d' },
+        { x: 0.24, y: 0.61, facing: 1, hp: 8, robe: '#1e222e', trim: '#ffd166', skin: '#dfb18d', head: '#1f2430', hammer: '#1b1e28', label: '🇵🇸 Bilal', team: 'LIONS', teamColor: '#2ec4b6' },
+      ],
+    });
+  }
+};
+const params = new URLSearchParams(window.location.search);
+const initialShot = parseInt(params.get('shot') || '1', 10);
+if (initialShot >= 1 && initialShot <= 4) {
+  window.showShot(initialShot);
+}
+</script>
+</body>
+</html>
