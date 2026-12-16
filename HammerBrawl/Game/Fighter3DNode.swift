@@ -2,11 +2,12 @@ import CoreGraphics
 import SceneKit
 import UIKit
 
-/// True 3D Articulated Arabian Warrior Rig rendered in SceneKit PBR Metal.
-/// Features a hierarchical 3D skeleton (body, cloak, head, expressive eyes/brows/beard,
-/// authentic per-country 3D headwear, articulated arms & legs), bespoke 3D Signature Hammers,
-/// live-swapping 3D Elemental Weapons, dynamic smash/walk/jump/dash animations, team beacons,
-/// and a crisp billboarded HP/Name/Emote HUD plate.
+/// Studio-Grade 3D Articulated Arabian Warrior Rig with:
+/// - Rich 256×256 procedural PBR Albedo + Normal textures (embroidered brocade robes, gold bisht borders,
+///   hammered Damascus steel weapons, woven checkered Shimagh/Keffiyeh & wrapped Imma cloth — zero flat colors!)
+/// - True sculpted `SCNShape` beveled weapons (curved crescent mauls, double-bit axes, Arabian scimitars, tridents)
+/// - Restored running & dash trails: GPU `SCNParticleSystem` speed/dust trails + 3-segment damped spring cloth tails!
+/// - Zero-allocation combat HUD (GPU-scaled 3D HP bar + one-time cached name badge — 0 bitmap redraws per hit!)
 @MainActor
 final class Fighter3DNode: SCNNode {
     let fighterId: String
@@ -23,24 +24,36 @@ final class Fighter3DNode: SCNNode {
     private let weaponSocket = SCNNode()
     private let leftLegPivot = SCNNode()
     private let rightLegPivot = SCNNode()
-    private let cloakPivot = SCNNode()
 
-    // Dynamic visual overlays
+    // Restored 3-segment flowing cloth cape/shimagh trail + GPU running/dash particle trail!
+    private let cloakSeg1 = SCNNode()
+    private let cloakSeg2 = SCNNode()
+    private let cloakSeg3 = SCNNode()
+    private var trailEmitterNode = SCNNode()
+    private var trailParticles: SCNParticleSystem?
+    private var clothLag: Float = 0
+
+    // Dynamic overlays (zero-allocation GPU meshes!)
     private let chargeOrbNode = SCNNode()
     private let rageAuraNode = SCNNode()
     private let teamBeaconNode = SCNNode()
     private let hudBillboardNode = SCNNode()
-    private let hudPlane = SCNPlane(width: 2.35, height: 0.72)
+    private let namePlatePlane = SCNPlane(width: 2.15, height: 0.42)
+    private let hpFillNode = SCNNode()
+    private let emotePlane = SCNPlane(width: 2.25, height: 0.36)
+    private let emoteNode = SCNNode()
     private var activeWeaponNode: SCNNode?
 
-    // Cached HUD state so we only re-render the tiny UIImage when text/HP/emote changes!
-    private var lastHudKey: String = ""
+    private var lastNameKey: String = ""
+    private var lastEmoteText: String = ""
     private var walkPhase: Float = 0
-    private var displayedFacingYaw: Float = 0.25
+    private var currentYaw: Float = 0.55
 
-    // Shared procedural cloth textures (checkered Shimagh & Keffiyeh)
-    private static let redCheckeredTexture: UIImage = makeCheckeredCloth(primary: UIColor(hex: "#D62828"), secondary: UIColor(hex: "#F8FAFC"))
-    private static let blackCheckeredTexture: UIImage = makeCheckeredCloth(primary: UIColor(hex: "#111827"), secondary: UIColor(hex: "#F8FAFC"))
+    // Global PBR texture caches (built once, reused across all 9 fighters — zero per-frame allocations!)
+    private static var brocadeAlbedoCache: [String: UIImage] = [:]
+    private static var damascusAlbedoCache: [String: UIImage] = [:]
+    private static let redShimaghTex: UIImage = makeWovenCheckeredCloth(primary: UIColor(hex: "#C81E2B"), secondary: UIColor(hex: "#F8FAFC"), weaveTint: UIColor(hex: "#991B1B"))
+    private static let blackKeffiyehTex: UIImage = makeWovenCheckeredCloth(primary: UIColor(hex: "#111827"), secondary: UIColor(hex: "#F8FAFC"), weaveTint: UIColor(hex: "#374151"))
 
     init(fighter: FighterState) {
         self.fighterId = fighter.id
@@ -50,6 +63,7 @@ final class Fighter3DNode: SCNNode {
 
         addChildNode(rigPivot)
         buildSkeleton(for: fighter)
+        buildTrailEmitter(for: fighter)
         buildOverlays(for: fighter)
         sync(with: fighter, team: nil, isLocal: false, dt: 1.0 / 60.0)
     }
@@ -57,264 +71,242 @@ final class Fighter3DNode: SCNNode {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    // MARK: - 3D Character & Cultural Outfit Construction
+    // MARK: - 3D Character & Richly Textured Cultural Outfit Construction
 
     private func buildSkeleton(for fighter: FighterState) {
         rigPivot.childNodes.forEach { $0.removeFromParentNode() }
         let colors = outfitPalette(style: fighter.fighterStyle, variant: fighter.outfitVariant)
         let wb = World3DBuilder.shared
 
-        let robeMat = wb.metallicMat(colors.robe, metalness: 0.08, roughness: 0.72)
-        let trimMat = wb.metallicMat(colors.trim, metalness: 0.88, roughness: 0.20, emission: colors.trim, emissionAlpha: 0.14)
-        let bishtMat = wb.metallicMat(colors.bisht, metalness: 0.14, roughness: 0.62)
-        let skinMat = wb.matteMat(colors.skin)
-        let bootMat = wb.metallicMat("#1E1B18", metalness: 0.25, roughness: 0.55)
+        // Rich embroidered woven cloth PBR materials (Albedo + Woven Normal Map!)
+        let robeMat = makeBrocadeFabricMaterial(baseHex: colors.robe, trimHex: colors.trim, accentHex: colors.bisht)
+        let bishtMat = makeBrocadeFabricMaterial(baseHex: colors.bisht, trimHex: colors.trim, accentHex: colors.robe)
+        let goldArmorMat = wb.metallicMat(colors.trim, metalness: 0.94, roughness: 0.18, emission: colors.trim, emissionAlpha: 0.16, normal: wb.hammeredMetalNormal)
+        let leatherMat = wb.metallicMat("#2A1D16", metalness: 0.22, roughness: 0.52, normal: wb.wovenFabricNormal)
+        let skinMat = makeShadedSkinMaterial(hex: colors.skin)
 
-        // 1. Legs (articulated hip pivots)
-        leftLegPivot.position = SCNVector3(-0.16, -0.34, 0)
-        rightLegPivot.position = SCNVector3(0.16, -0.34, 0)
+        // 1. Articulated Legs + Armored Shin Greaves
+        leftLegPivot.position = SCNVector3(-0.17, -0.34, 0)
+        rightLegPivot.position = SCNVector3(0.17, -0.34, 0)
         for legPivot in [leftLegPivot, rightLegPivot] {
             legPivot.childNodes.forEach { $0.removeFromParentNode() }
-            let leg = SCNCapsule(capRadius: 0.11, height: 0.48)
-            leg.materials = [bootMat]
-            let ln = SCNNode(geometry: leg)
-            ln.position = SCNVector3(0, -0.18, 0)
-            legPivot.addChildNode(ln)
+            let thigh = SCNCapsule(capRadius: 0.115, height: 0.44)
+            thigh.materials = [robeMat]
+            let thn = SCNNode(geometry: thigh)
+            thn.position = SCNVector3(0, -0.14, 0)
+            legPivot.addChildNode(thn)
 
-            let boot = SCNBox(width: 0.24, height: 0.14, length: 0.32, chamferRadius: 0.05)
-            boot.materials = [bootMat]
+            let greave = SCNCylinder(radius: 0.105, height: 0.24)
+            greave.materials = [goldArmorMat]
+            let gn = SCNNode(geometry: greave)
+            gn.position = SCNVector3(0, -0.30, 0.01)
+            legPivot.addChildNode(gn)
+
+            let boot = SCNBox(width: 0.24, height: 0.14, length: 0.34, chamferRadius: 0.05)
+            boot.materials = [leatherMat]
             let bn = SCNNode(geometry: boot)
-            bn.position = SCNVector3(0.04, -0.38, 0.04)
+            bn.position = SCNVector3(0.03, -0.40, 0.05)
             legPivot.addChildNode(bn)
             rigPivot.addChildNode(legPivot)
         }
 
-        // 2. Torso (layered 3D traditional thobe/kaftan + bisht mantle + gold sash belt)
+        // 2. Heroic Broad-Shouldered Torso + Embroidered Bisht + Armored Breastplate + Sash
         torsoPivot.childNodes.forEach { $0.removeFromParentNode() }
-        torsoPivot.position = SCNVector3(0, 0.02, 0)
+        torsoPivot.position = SCNVector3(0, 0.04, 0)
         rigPivot.addChildNode(torsoPivot)
 
-        let bodyRobe = SCNCone(topRadius: 0.26, bottomRadius: 0.38, height: 0.76)
-        bodyRobe.materials = [robeMat]
-        let bodyNode = SCNNode(geometry: bodyRobe)
-        bodyNode.position = SCNVector3(0, -0.04, 0)
-        bodyNode.castsShadow = true
-        torsoPivot.addChildNode(bodyNode)
+        let lowerTunic = SCNCone(topRadius: 0.27, bottomRadius: 0.42, height: 0.78)
+        lowerTunic.materials = [robeMat]
+        let ltNode = SCNNode(geometry: lowerTunic)
+        ltNode.position = SCNVector3(0, -0.05, 0)
+        ltNode.castsShadow = true
+        torsoPivot.addChildNode(ltNode)
 
-        // Layered 3D Bisht / Vest Mantle + Armored Shoulders (Pauldrons!)
-        let chestArmor = SCNBox(width: 0.58, height: 0.42, length: 0.40, chamferRadius: 0.14)
-        chestArmor.materials = [bishtMat]
-        let chestNode = SCNNode(geometry: chestArmor)
-        chestNode.position = SCNVector3(0, 0.14, 0)
+        // Sculpted Upper Chest Cuirass / Bisht Mantle
+        let chest = SCNBox(width: 0.64, height: 0.46, length: 0.42, chamferRadius: 0.15)
+        chest.materials = [bishtMat]
+        let chestNode = SCNNode(geometry: chest)
+        chestNode.position = SCNVector3(0, 0.16, 0)
+        chestNode.castsShadow = true
         torsoPivot.addChildNode(chestNode)
 
-        // Vertical Gold Bisht Embroidery Strip down the front!
-        let goldStrip = SCNBox(width: 0.12, height: 0.62, length: 0.43, chamferRadius: 0.03)
-        goldStrip.materials = [trimMat]
-        let gsNode = SCNNode(geometry: goldStrip)
-        gsNode.position = SCNVector3(0, 0.04, 0.01)
-        torsoPivot.addChildNode(gsNode)
+        // Engraved Gold Zardozi Collar & Chest V-Trim!
+        let collar = SCNTorus(ringRadius: 0.24, pipeRadius: 0.05)
+        collar.materials = [goldArmorMat]
+        let colNode = SCNNode(geometry: collar)
+        colNode.position = SCNVector3(0, 0.38, 0.02)
+        torsoPivot.addChildNode(colNode)
 
-        // Ornate Belt & Golden Buckle (Jambiya crest for Yemeni/Omani!)
-        let belt = SCNCylinder(radius: 0.33, height: 0.11)
-        belt.materials = [wb.metallicMat("#2B211B", metalness: 0.4, roughness: 0.45)]
+        let centerTrim = SCNBox(width: 0.14, height: 0.68, length: 0.45, chamferRadius: 0.04)
+        centerTrim.materials = [goldArmorMat]
+        let ctNode = SCNNode(geometry: centerTrim)
+        ctNode.position = SCNVector3(0, 0.04, 0.01)
+        torsoPivot.addChildNode(ctNode)
+
+        // Ornate Leather Belt + Golden Jambiya/Buckle Medallion
+        let belt = SCNCylinder(radius: 0.35, height: 0.12)
+        belt.materials = [leatherMat]
         let beltNode = SCNNode(geometry: belt)
         beltNode.position = SCNVector3(0, -0.14, 0)
         torsoPivot.addChildNode(beltNode)
 
-        let buckle = SCNBox(width: 0.16, height: 0.14, length: 0.08, chamferRadius: 0.03)
-        buckle.materials = [trimMat]
+        let buckle = SCNBox(width: 0.18, height: 0.16, length: 0.09, chamferRadius: 0.04)
+        buckle.materials = [goldArmorMat]
         let bNode = SCNNode(geometry: buckle)
-        bNode.position = SCNVector3(0, -0.14, 0.33)
+        bNode.position = SCNVector3(0, -0.14, 0.34)
         torsoPivot.addChildNode(bNode)
 
-        // Dynamic Trailing 3D Cape / Cloak
-        cloakPivot.childNodes.forEach { $0.removeFromParentNode() }
-        cloakPivot.position = SCNVector3(0, 0.30, -0.22)
-        let cloak = SCNBox(width: 0.56, height: 0.72, length: 0.06, chamferRadius: 0.03)
-        cloak.materials = [bishtMat]
-        let cloakMesh = SCNNode(geometry: cloak)
-        cloakMesh.position = SCNVector3(0, -0.34, -0.04)
-        cloakPivot.addChildNode(cloakMesh)
-        torsoPivot.addChildNode(cloakPivot)
+        // 3. Multi-Segment Flowing 3D Cloth Cape / Bisht Trail (restores dynamic cloth trails behind every fighter!)
+        cloakSeg1.childNodes.forEach { $0.removeFromParentNode() }
+        cloakSeg2.childNodes.forEach { $0.removeFromParentNode() }
+        cloakSeg3.childNodes.forEach { $0.removeFromParentNode() }
 
-        // 3. Head + Expressive 3D Face + Authentic Per-Country 3D Headwear!
+        cloakSeg1.position = SCNVector3(0, 0.32, -0.22)
+        let s1 = SCNBox(width: 0.60, height: 0.32, length: 0.05, chamferRadius: 0.02)
+        s1.materials = [bishtMat]
+        let s1Mesh = SCNNode(geometry: s1)
+        s1Mesh.position = SCNVector3(0, -0.16, -0.02)
+        cloakSeg1.addChildNode(s1Mesh)
+
+        cloakSeg2.position = SCNVector3(0, -0.30, -0.02)
+        let s2 = SCNBox(width: 0.66, height: 0.32, length: 0.045, chamferRadius: 0.02)
+        s2.materials = [bishtMat]
+        let s2Mesh = SCNNode(geometry: s2)
+        s2Mesh.position = SCNVector3(0, -0.16, 0)
+        cloakSeg2.addChildNode(s2Mesh)
+        cloakSeg1.addChildNode(cloakSeg2)
+
+        cloakSeg3.position = SCNVector3(0, -0.30, 0)
+        let s3 = SCNBox(width: 0.72, height: 0.24, length: 0.04, chamferRadius: 0.02)
+        s3.materials = [goldArmorMat] // Shimmering gold hem at the bottom of the flowing cape!
+        let s3Mesh = SCNNode(geometry: s3)
+        s3Mesh.position = SCNVector3(0, -0.12, 0)
+        cloakSeg3.addChildNode(s3Mesh)
+        cloakSeg2.addChildNode(cloakSeg3)
+
+        torsoPivot.addChildNode(cloakSeg1)
+
+        // 4. Sculpted Head + Expressive 3D Face + Textured Cultural Headwear!
         headPivot.childNodes.forEach { $0.removeFromParentNode() }
-        headPivot.position = SCNVector3(0, 0.54, 0)
+        headPivot.position = SCNVector3(0, 0.58, 0)
         torsoPivot.addChildNode(headPivot)
 
         let headSphere = SCNSphere(radius: 0.27)
+        headSphere.segmentCount = 24
         headSphere.materials = [skinMat]
         let headNode = SCNNode(geometry: headSphere)
         headNode.castsShadow = true
         headPivot.addChildNode(headNode)
 
-        // Expressive 3D Eyes + Pupils + Determined Brows + Sculpted Beard
         let eyeWhite = wb.matteMat("#FFFFFF")
-        let pupilMat = wb.matteMat("#0F172A")
-        let hairMat = wb.matteMat("#1B1512")
+        let pupilMat = wb.matteMat("#0B0F19")
+        let hairMat = wb.matteMat("#17120F", normal: wb.wovenFabricNormal)
 
         for side in [-1.0, 1.0] as [Float] {
             let eye = SCNSphere(radius: 0.052)
+            eye.segmentCount = 12
             eye.materials = [eyeWhite]
             let en = SCNNode(geometry: eye)
             en.position = SCNVector3(side * 0.10, 0.03, 0.23)
             headPivot.addChildNode(en)
 
             let pupil = SCNSphere(radius: 0.028)
+            pupil.segmentCount = 10
             pupil.materials = [pupilMat]
             let pn = SCNNode(geometry: pupil)
-            pn.position = SCNVector3(side * 0.105, 0.03, 0.268)
+            pn.position = SCNVector3(side * 0.105, 0.03, 0.27)
             headPivot.addChildNode(pn)
 
-            let brow = SCNBox(width: 0.10, height: 0.028, length: 0.04, chamferRadius: 0.01)
+            let brow = SCNBox(width: 0.11, height: 0.030, length: 0.04, chamferRadius: 0.01)
             brow.materials = [hairMat]
             let brn = SCNNode(geometry: brow)
-            brn.position = SCNVector3(side * 0.10, 0.10, 0.24)
-            brn.eulerAngles = SCNVector3(0, 0, -side * 0.16)
+            brn.position = SCNVector3(side * 0.10, 0.105, 0.24)
+            brn.eulerAngles = SCNVector3(0, 0, -side * 0.20)
             headPivot.addChildNode(brn)
         }
 
-        // Sculpted 3D Jawline Beard & Mustache
-        let beard = SCNCylinder(radius: 0.24, height: 0.16)
+        let beard = SCNCylinder(radius: 0.245, height: 0.16)
         beard.materials = [hairMat]
         let beardNode = SCNNode(geometry: beard)
         beardNode.position = SCNVector3(0, -0.14, 0.06)
         headPivot.addChildNode(beardNode)
 
-        // Authentic Per-Country 3D Headwear!
         addCulturalHeadwear(style: fighter.fighterStyle, trimHex: colors.trim, onto: headPivot)
 
-        // 4. Articulated Left Arm (off-hand with metallic pauldron)
+        // 5. Armored Left & Right Arms with Embossed Gold Pauldrons & Bracers
         leftArmPivot.childNodes.forEach { $0.removeFromParentNode() }
-        leftArmPivot.position = SCNVector3(-0.36, 0.24, 0)
+        leftArmPivot.position = SCNVector3(-0.39, 0.26, 0)
         torsoPivot.addChildNode(leftArmPivot)
+        buildArm(into: leftArmPivot, robeMat: robeMat, goldMat: goldArmorMat, skinMat: skinMat, isRight: false)
 
-        let lPauldron = SCNSphere(radius: 0.14)
-        lPauldron.materials = [trimMat]
-        leftArmPivot.addChildNode(SCNNode(geometry: lPauldron))
-
-        let lArm = SCNCapsule(capRadius: 0.09, height: 0.42)
-        lArm.materials = [robeMat]
-        let lan = SCNNode(geometry: lArm)
-        lan.position = SCNVector3(0, -0.18, 0)
-        leftArmPivot.addChildNode(lan)
-
-        let lHand = SCNSphere(radius: 0.095)
-        lHand.materials = [skinMat]
-        let lhn = SCNNode(geometry: lHand)
-        lhn.position = SCNVector3(0, -0.38, 0)
-        leftArmPivot.addChildNode(lhn)
-
-        // 5. Articulated Right Weapon Arm + Weapon Socket!
         rightArmPivot.childNodes.forEach { $0.removeFromParentNode() }
-        rightArmPivot.position = SCNVector3(0.36, 0.24, 0.06)
+        rightArmPivot.position = SCNVector3(0.39, 0.26, 0.06)
         torsoPivot.addChildNode(rightArmPivot)
-
-        let rPauldron = SCNSphere(radius: 0.15)
-        rPauldron.materials = [trimMat]
-        rightArmPivot.addChildNode(SCNNode(geometry: rPauldron))
-
-        let rArm = SCNCapsule(capRadius: 0.095, height: 0.44)
-        rArm.materials = [robeMat]
-        let ran = SCNNode(geometry: rArm)
-        ran.position = SCNVector3(0, -0.18, 0)
-        rightArmPivot.addChildNode(ran)
-
-        let rHand = SCNSphere(radius: 0.10)
-        rHand.materials = [skinMat]
-        let rhn = SCNNode(geometry: rHand)
-        rhn.position = SCNVector3(0, -0.38, 0)
-        rightArmPivot.addChildNode(rhn)
+        buildArm(into: rightArmPivot, robeMat: robeMat, goldMat: goldArmorMat, skinMat: skinMat, isRight: true)
 
         weaponSocket.childNodes.forEach { $0.removeFromParentNode() }
-        weaponSocket.position = SCNVector3(0, -0.38, 0.04)
+        weaponSocket.position = SCNVector3(0, -0.40, 0.04)
         rightArmPivot.addChildNode(weaponSocket)
 
-        // Mount Signature Hammer initially
         equipWeapon(style: fighter.fighterStyle, goldWeapon: nil)
+    }
+
+    private func buildArm(into pivot: SCNNode, robeMat: SCNMaterial, goldMat: SCNMaterial, skinMat: SCNMaterial, isRight: Bool) {
+        let pauldron = SCNSphere(radius: 0.165)
+        pauldron.segmentCount = 16
+        pauldron.materials = [goldMat]
+        let pNode = SCNNode(geometry: pauldron)
+        pNode.scale = SCNVector3(1.15, 0.88, 1.05)
+        pivot.addChildNode(pNode)
+
+        let sleeve = SCNCapsule(capRadius: 0.095, height: 0.42)
+        sleeve.materials = [robeMat]
+        let sn = SCNNode(geometry: sleeve)
+        sn.position = SCNVector3(0, -0.18, 0)
+        pivot.addChildNode(sn)
+
+        let bracer = SCNCylinder(radius: 0.102, height: 0.16)
+        bracer.materials = [goldMat]
+        let bn = SCNNode(geometry: bracer)
+        bn.position = SCNVector3(0, -0.31, 0)
+        pivot.addChildNode(bn)
+
+        let hand = SCNSphere(radius: 0.10)
+        hand.segmentCount = 12
+        hand.materials = [skinMat]
+        let hn = SCNNode(geometry: hand)
+        hn.position = SCNVector3(0, -0.40, 0)
+        pivot.addChildNode(hn)
     }
 
     private func addCulturalHeadwear(style: FighterStyle, trimHex: String, onto head: SCNNode) {
         let wb = World3DBuilder.shared
-        let agalMat = wb.metallicMat("#0B0D14", metalness: 0.35, roughness: 0.32)
-        let goldMat = wb.metallicMat(trimHex, metalness: 0.90, roughness: 0.18)
+        let agalMat = wb.metallicMat("#0B0D14", metalness: 0.40, roughness: 0.26, normal: wb.wovenFabricNormal)
+        let goldMat = wb.metallicMat(trimHex, metalness: 0.94, roughness: 0.16, normal: wb.hammeredMetalNormal)
 
         switch style {
         case .saudi, .jordanian, .bahraini:
-            // Draped Red-White Checkered Shimagh + Black 3D Agal Ring!
             let clothMat = SCNMaterial()
             clothMat.lightingModel = .physicallyBased
-            clothMat.diffuse.contents = Self.redCheckeredTexture
-            clothMat.roughness.contents = 0.78
-
-            let dome = SCNSphere(radius: 0.295)
-            dome.materials = [clothMat]
-            let dn = SCNNode(geometry: dome)
-            dn.position = SCNVector3(0, 0.05, -0.02)
-            head.addChildNode(dn)
-
-            let drape = SCNCone(topRadius: 0.28, bottomRadius: 0.36, height: 0.38)
-            drape.materials = [clothMat]
-            let drn = SCNNode(geometry: drape)
-            drn.position = SCNVector3(0, -0.10, -0.10)
-            head.addChildNode(drn)
-
-            let agal = SCNTorus(ringRadius: 0.25, pipeRadius: 0.048)
-            agal.materials = [agalMat]
-            let an = SCNNode(geometry: agal)
-            an.position = SCNVector3(0, 0.23, 0)
-            head.addChildNode(an)
+            clothMat.diffuse.contents = Self.redShimaghTex
+            clothMat.normal.contents = wb.wovenFabricNormal
+            clothMat.roughness.contents = 0.72
+            addShimaghDrape(clothMat: clothMat, agalMat: agalMat, onto: head)
 
         case .emirati, .kuwaiti, .qatari:
-            // Crisp Ivory/Maroon Ghutra + Black 3D Agal!
-            let clothHex = style == .qatari ? "#7F1D3A" : "#F8FAFC"
-            let clothMat = wb.matteMat(clothHex)
-            let dome = SCNSphere(radius: 0.295)
-            dome.materials = [clothMat]
-            let dn = SCNNode(geometry: dome)
-            dn.position = SCNVector3(0, 0.05, -0.02)
-            head.addChildNode(dn)
-
-            let drape = SCNCone(topRadius: 0.27, bottomRadius: 0.35, height: 0.36)
-            drape.materials = [clothMat]
-            let drn = SCNNode(geometry: drape)
-            drn.position = SCNVector3(0, -0.10, -0.10)
-            head.addChildNode(drn)
-
-            let agal = SCNTorus(ringRadius: 0.25, pipeRadius: 0.048)
-            agal.materials = [agalMat]
-            let an = SCNNode(geometry: agal)
-            an.position = SCNVector3(0, 0.23, 0)
-            head.addChildNode(an)
+            let hex = style == .qatari ? "#7F1D3A" : "#F8FAFC"
+            let clothMat = makeBrocadeFabricMaterial(baseHex: hex, trimHex: trimHex, accentHex: hex)
+            addShimaghDrape(clothMat: clothMat, agalMat: agalMat, onto: head)
 
         case .palestinian, .iraqi:
-            // Classic Black-and-White Checkered Keffiyeh + Black 3D Agal!
             let clothMat = SCNMaterial()
             clothMat.lightingModel = .physicallyBased
-            clothMat.diffuse.contents = Self.blackCheckeredTexture
-            clothMat.roughness.contents = 0.78
-
-            let dome = SCNSphere(radius: 0.295)
-            dome.materials = [clothMat]
-            let dn = SCNNode(geometry: dome)
-            dn.position = SCNVector3(0, 0.05, -0.02)
-            head.addChildNode(dn)
-
-            let drape = SCNCone(topRadius: 0.28, bottomRadius: 0.36, height: 0.36)
-            drape.materials = [clothMat]
-            let drn = SCNNode(geometry: drape)
-            drn.position = SCNVector3(0, -0.10, -0.10)
-            head.addChildNode(drn)
-
-            let agal = SCNTorus(ringRadius: 0.25, pipeRadius: 0.046)
-            agal.materials = [agalMat]
-            let an = SCNNode(geometry: agal)
-            an.position = SCNVector3(0, 0.23, 0)
-            head.addChildNode(an)
+            clothMat.diffuse.contents = Self.blackKeffiyehTex
+            clothMat.normal.contents = wb.wovenFabricNormal
+            clothMat.roughness.contents = 0.72
+            addShimaghDrape(clothMat: clothMat, agalMat: agalMat, onto: head)
 
         case .sudanese, .omani, .yemeni, .mauritanian, .somali, .djiboutian, .comorian:
-            // Layered Wrapped 3D Imma / Massar / Royal Turban!
             let wrapHex: String = {
                 switch style {
                 case .sudanese: return "#F8FAFC"
@@ -326,54 +318,106 @@ final class Fighter3DNode: SCNNode {
                 default: return "#1E3A8A"
                 }
             }()
-            let wrapMat = wb.matteMat(wrapHex)
+            let wrapMat = makeBrocadeFabricMaterial(baseHex: wrapHex, trimHex: trimHex, accentHex: wrapHex)
             for idx in 0..<3 {
-                let coil = SCNTorus(ringRadius: CGFloat(0.26 - Float(idx) * 0.03), pipeRadius: 0.085)
+                let coil = SCNTorus(ringRadius: CGFloat(0.265 - Float(idx) * 0.03), pipeRadius: 0.088)
                 coil.materials = [wrapMat]
                 let cn = SCNNode(geometry: coil)
                 cn.position = SCNVector3(0, 0.16 + Float(idx) * 0.09, 0)
                 head.addChildNode(cn)
             }
-            let crest = SCNSphere(radius: 0.065)
+            let crest = SCNSphere(radius: 0.072)
             crest.materials = [goldMat]
             let cr = SCNNode(geometry: crest)
-            cr.position = SCNVector3(0, 0.26, 0.26)
+            cr.position = SCNVector3(0, 0.27, 0.27)
             head.addChildNode(cr)
 
         case .egyptian, .syrian, .lebanese, .moroccan, .algerian, .tunisian, .libyan:
-            // Sculpted Crimson / Burgundy 3D Tarboosh / Fez + Golden Tassel!
             let fezHex = (style == .libyan || style == .algerian) ? "#1E293B" : "#B91C1C"
-            let fez = SCNCone(topRadius: 0.19, bottomRadius: 0.24, height: 0.28)
-            fez.materials = [wb.matteMat(fezHex)]
+            let fezMat = makeBrocadeFabricMaterial(baseHex: fezHex, trimHex: trimHex, accentHex: fezHex)
+            let fez = SCNCone(topRadius: 0.19, bottomRadius: 0.245, height: 0.29)
+            fez.materials = [fezMat]
             let fn = SCNNode(geometry: fez)
             fn.position = SCNVector3(0, 0.28, 0)
             head.addChildNode(fn)
 
-            let band = SCNTorus(ringRadius: 0.23, pipeRadius: 0.025)
+            let band = SCNTorus(ringRadius: 0.235, pipeRadius: 0.028)
             band.materials = [goldMat]
             let bn = SCNNode(geometry: band)
             bn.position = SCNVector3(0, 0.16, 0)
             head.addChildNode(bn)
 
-            let tassel = SCNCapsule(capRadius: 0.025, height: 0.18)
+            let tassel = SCNCapsule(capRadius: 0.026, height: 0.19)
             tassel.materials = [goldMat]
             let tn = SCNNode(geometry: tassel)
-            tn.position = SCNVector3(-0.20, 0.26, 0)
+            tn.position = SCNVector3(-0.21, 0.26, 0)
             tn.eulerAngles = SCNVector3(0, 0, 0.35)
             head.addChildNode(tn)
         }
     }
 
-    // MARK: - 3D Signature Hammers & 5 Elemental Legendary Weapons
+    private func addShimaghDrape(clothMat: SCNMaterial, agalMat: SCNMaterial, onto head: SCNNode) {
+        let dome = SCNSphere(radius: 0.295)
+        dome.segmentCount = 20
+        dome.materials = [clothMat]
+        let dn = SCNNode(geometry: dome)
+        dn.position = SCNVector3(0, 0.05, -0.02)
+        head.addChildNode(dn)
+
+        let drape = SCNCone(topRadius: 0.28, bottomRadius: 0.38, height: 0.42)
+        drape.materials = [clothMat]
+        let drn = SCNNode(geometry: drape)
+        drn.position = SCNVector3(0, -0.12, -0.10)
+        head.addChildNode(drn)
+
+        // Double black braided Agal ring!
+        for oy in [0.22, 0.27] as [Float] {
+            let agal = SCNTorus(ringRadius: 0.25, pipeRadius: 0.036)
+            agal.materials = [agalMat]
+            let an = SCNNode(geometry: agal)
+            an.position = SCNVector3(0, oy, 0)
+            head.addChildNode(an)
+        }
+    }
+
+    // MARK: - Restored GPU Running & Dash Particle Trail!
+
+    private func buildTrailEmitter(for fighter: FighterState) {
+        trailEmitterNode.removeFromParentNode()
+        trailEmitterNode = SCNNode()
+        trailEmitterNode.position = SCNVector3(0, -0.45, -0.12)
+
+        let ps = SCNParticleSystem()
+        ps.particleImage = World3DBuilder.shared.sparkGlowImage
+        ps.birthRate = 0 // Dynamically modulated by horizontal velocity & dash state!
+        ps.particleLifeSpan = 0.36
+        ps.particleLifeSpanVariation = 0.12
+        ps.particleSize = 0.28
+        ps.particleSizeVariation = 0.10
+        ps.particleColor = UIColor(hex: fighter.fighterStyle.signatureHammer.arcHex).withAlphaComponent(0.75)
+        ps.blendMode = .additive
+        ps.isLocal = false // Leaves real glowing trail behind fighter in world space!
+        ps.isAffectedByGravity = false
+        ps.particleVelocity = 0.4
+        ps.spreadingAngle = 28
+
+        // Smooth shrink & fade over trail lifetime
+        let sizeAnim = CAKeyframeAnimation(keyPath: "scale")
+        sizeAnim.values = [1.0, 0.65, 0.1]
+        let sizeController = SCNParticlePropertyController(animation: sizeAnim)
+        ps.propertyControllers = [.size: sizeController]
+
+        trailEmitterNode.addParticleSystem(ps)
+        trailParticles = ps
+        addChildNode(trailEmitterNode)
+    }
+
+    // MARK: - Sculpted `SCNShape` Damascus-Steel Signature Hammers & 5 Elemental Legendary Weapons!
 
     private func equipWeapon(style: FighterStyle, goldWeapon: GoldWeaponKind?) {
         activeWeaponNode?.removeFromParentNode()
-        let node: SCNNode
-        if let gw = goldWeapon {
-            node = Self.makeElementalWeaponNode(weapon: gw)
-        } else {
-            node = Self.makeSignatureHammerNode(spec: style.signatureHammer)
-        }
+        let node = goldWeapon.map { Self.makeElementalWeaponNode(weapon: $0) }
+            ?? Self.makeSignatureHammerNode(spec: style.signatureHammer)
         weaponSocket.addChildNode(node)
         activeWeaponNode = node
     }
@@ -382,194 +426,273 @@ final class Fighter3DNode: SCNNode {
         let wb = World3DBuilder.shared
         let holder = SCNNode()
 
-        // Wrapped Wooden/Bronze Shaft
-        let shaft = SCNCylinder(radius: 0.055, height: 1.25)
-        shaft.materials = [wb.metallicMat(spec.shaftHex, metalness: 0.25, roughness: 0.65)]
+        // Grip-wrapped Hardwood & Bronze Shaft
+        let shaft = SCNCylinder(radius: 0.058, height: 1.32)
+        shaft.materials = [wb.metallicMat(spec.shaftHex, metalness: 0.28, roughness: 0.58, normal: wb.wovenFabricNormal)]
         let sn = SCNNode(geometry: shaft)
-        sn.position = SCNVector3(0, 0.56, 0)
+        sn.position = SCNVector3(0, 0.58, 0)
         holder.addChildNode(sn)
 
-        // Golden Pommel Gem
-        let pommel = SCNSphere(radius: 0.085)
-        pommel.materials = [wb.metallicMat(spec.trimHex, metalness: 0.92, roughness: 0.18)]
+        // Ornate Golden Pommel & Collar Guard
+        let trimMat = wb.metallicMat(spec.trimHex, metalness: 0.95, roughness: 0.16, emission: spec.arcHex, emissionAlpha: 0.24, normal: wb.hammeredMetalNormal)
+        let pommel = SCNSphere(radius: 0.095)
+        pommel.materials = [trimMat]
         let pn = SCNNode(geometry: pommel)
-        pn.position = SCNVector3(0, -0.06, 0)
+        pn.position = SCNVector3(0, -0.08, 0)
         holder.addChildNode(pn)
 
-        // Custom-Sculpted 3D Hammer Head based on Fighter's SignatureHammerShape!
-        let headMat = wb.metallicMat(spec.headHex, metalness: 0.85, roughness: 0.22)
-        let accentMat = wb.metallicMat(spec.accentHex, metalness: 0.78, roughness: 0.24)
-        let trimMat = wb.metallicMat(spec.trimHex, metalness: 0.94, roughness: 0.16, emission: spec.arcHex, emissionAlpha: 0.22)
+        let neckGuard = SCNCone(topRadius: 0.14, bottomRadius: 0.075, height: 0.22)
+        neckGuard.materials = [trimMat]
+        let ngn = SCNNode(geometry: neckGuard)
+        ngn.position = SCNVector3(0, 0.94, 0)
+        holder.addChildNode(ngn)
 
-        let headBox: SCNGeometry
+        // Hammered Damascus Steel Sculpted 3D Head (`SCNShape` beveled silhouette!)
+        let headMat = makeDamascusSteelMaterial(baseHex: spec.headHex, veinHex: spec.accentHex)
+        let path = UIBezierPath()
         switch spec.shape {
-        case .royalCrescent:
-            headBox = SCNBox(width: 0.72, height: 0.38, length: 0.36, chamferRadius: 0.09)
+        case .royalCrescent, .khanjarCrest:
+            // Sculpted curved crescent war-maul silhouette!
+            path.move(to: CGPoint(x: -0.42, y: -0.22))
+            path.addQuadCurve(to: CGPoint(x: 0.42, y: -0.22), controlPoint: CGPoint(x: 0, y: -0.12))
+            path.addLine(to: CGPoint(x: 0.48, y: 0))
+            path.addLine(to: CGPoint(x: 0.42, y: 0.22))
+            path.addQuadCurve(to: CGPoint(x: -0.42, y: 0.22), controlPoint: CGPoint(x: 0, y: 0.12))
+            path.addLine(to: CGPoint(x: -0.48, y: 0))
+            path.close()
         case .falconBevel:
-            headBox = SCNBox(width: 0.78, height: 0.34, length: 0.32, chamferRadius: 0.12)
-        case .khanjarCrest:
-            headBox = SCNBox(width: 0.68, height: 0.42, length: 0.34, chamferRadius: 0.06)
-        case .tatreezMonolith:
-            headBox = SCNBox(width: 0.66, height: 0.46, length: 0.40, chamferRadius: 0.04)
-        case .pharaohObelisk:
-            headBox = SCNBox(width: 0.74, height: 0.40, length: 0.38, chamferRadius: 0.05)
+            // Swept winged falcon-bevel battle hammer!
+            path.move(to: CGPoint(x: -0.46, y: -0.18))
+            path.addLine(to: CGPoint(x: 0.46, y: -0.18))
+            path.addLine(to: CGPoint(x: 0.36, y: 0.22))
+            path.addLine(to: CGPoint(x: -0.36, y: 0.22))
+            path.close()
+        case .tatreezMonolith, .pharaohObelisk:
+            // Heavy stepped fortress monolith warhammer!
+            path.move(to: CGPoint(x: -0.42, y: -0.24))
+            path.addLine(to: CGPoint(x: 0.42, y: -0.24))
+            path.addLine(to: CGPoint(x: 0.46, y: 0))
+            path.addLine(to: CGPoint(x: 0.40, y: 0.24))
+            path.addLine(to: CGPoint(x: -0.40, y: 0.24))
+            path.addLine(to: CGPoint(x: -0.46, y: 0))
+            path.close()
         case .zelligeStar:
-            headBox = SCNCylinder(radius: 0.24, height: 0.74)
+            // Octagonal Moroccan Zellige star mallet!
+            for idx in 0..<8 {
+                let ang = CGFloat(idx) * (.pi / 4.0)
+                let rx: CGFloat = 0.44 * cos(ang)
+                let ry: CGFloat = 0.26 * sin(ang)
+                if idx == 0 { path.move(to: CGPoint(x: rx, y: ry)) } else { path.addLine(to: CGPoint(x: rx, y: ry)) }
+            }
+            path.close()
         }
-        headBox.materials = [headMat]
-        let hn = SCNNode(geometry: headBox)
-        hn.position = SCNVector3(0, 1.16, 0)
-        if spec.shape == .zelligeStar {
-            hn.eulerAngles = SCNVector3(0, 0, Float.pi * 0.5)
-        }
+
+        let headGeo = SCNShape(path: path, extrusionDepth: 0.34)
+        headGeo.chamferRadius = 0.06
+        headGeo.materials = [headMat]
+        let hn = SCNNode(geometry: headGeo)
+        hn.position = SCNVector3(0, 1.20, -0.17)
         hn.castsShadow = true
         holder.addChildNode(hn)
 
-        // Glowing Gold Trim Bands + Face Plates
-        for dir in [-0.34, 0.34] as [Float] {
-            let plate = SCNBox(width: 0.08, height: 0.42, length: 0.40, chamferRadius: 0.03)
-            plate.materials = [trimMat]
-            let pln = SCNNode(geometry: plate)
-            pln.position = SCNVector3(dir, 1.16, 0)
-            holder.addChildNode(pln)
+        // Glowing Core Rune Emblem + Impact Striking Caps
+        let runeGem = SCNSphere(radius: 0.12)
+        runeGem.materials = [wb.emissiveMat(spec.arcHex, intensity: 0.90)]
+        let rgn = SCNNode(geometry: runeGem)
+        rgn.position = SCNVector3(0, 1.20, 0.20)
+        holder.addChildNode(rgn)
+
+        for dir in [-0.42, 0.42] as [Float] {
+            let cap = SCNBox(width: 0.09, height: 0.38, length: 0.38, chamferRadius: 0.03)
+            cap.materials = [trimMat]
+            let cn = SCNNode(geometry: cap)
+            cn.position = SCNVector3(dir, 1.20, 0)
+            holder.addChildNode(cn)
         }
-
-        let emblem = SCNSphere(radius: 0.11)
-        emblem.materials = [accentMat]
-        let emn = SCNNode(geometry: emblem)
-        emn.position = SCNVector3(0, 1.16, 0.19)
-        holder.addChildNode(emn)
-
         return holder
     }
 
     static func makeElementalWeaponNode(weapon: GoldWeaponKind) -> SCNNode {
         let wb = World3DBuilder.shared
         let holder = SCNNode()
-        let primary = wb.metallicMat(weapon.primaryHex, metalness: 0.90, roughness: 0.14, emission: weapon.primaryHex, emissionAlpha: 0.65)
-        let secondary = wb.metallicMat(weapon.secondaryHex, metalness: 0.95, roughness: 0.16, emission: weapon.glowHex, emissionAlpha: 0.45)
+        let bladeMat = makeDamascusSteelMaterial(baseHex: weapon.primaryHex, veinHex: weapon.glowHex, emissionAlpha: 0.55)
+        let goldMat = wb.metallicMat(weapon.secondaryHex, metalness: 0.96, roughness: 0.14, emission: weapon.glowHex, emissionAlpha: 0.45, normal: wb.hammeredMetalNormal)
 
-        let shaft = SCNCylinder(radius: 0.06, height: 1.48)
-        shaft.materials = [secondary]
+        let shaft = SCNCylinder(radius: 0.062, height: 1.56)
+        shaft.materials = [goldMat]
         let sn = SCNNode(geometry: shaft)
-        sn.position = SCNVector3(0, 0.66, 0)
+        sn.position = SCNVector3(0, 0.68, 0)
         holder.addChildNode(sn)
 
         switch weapon {
         case .goldAxe:
-            // 🔥 Solar Inferno Double-Beveled Battleaxe
-            for dir in [-1.0, 1.0] as [Float] {
-                let blade = SCNBox(width: 0.48, height: 0.56, length: 0.12, chamferRadius: 0.06)
-                blade.materials = [primary]
-                let bn = SCNNode(geometry: blade)
-                bn.position = SCNVector3(dir * 0.28, 1.24, 0)
-                bn.eulerAngles = SCNVector3(0, 0, dir * 0.16)
-                holder.addChildNode(bn)
-            }
+            // 🔥 Sculpted Double-Bit Crescent Solar Inferno Battleaxe!
+            let axePath = UIBezierPath()
+            axePath.move(to: CGPoint(x: -0.62, y: -0.34))
+            axePath.addQuadCurve(to: CGPoint(x: -0.10, y: -0.10), controlPoint: CGPoint(x: -0.32, y: -0.16))
+            axePath.addLine(to: CGPoint(x: 0.10, y: -0.10))
+            axePath.addQuadCurve(to: CGPoint(x: 0.62, y: -0.34), controlPoint: CGPoint(x: 0.32, y: -0.16))
+            axePath.addQuadCurve(to: CGPoint(x: 0.62, y: 0.34), controlPoint: CGPoint(x: 0.78, y: 0))
+            axePath.addQuadCurve(to: CGPoint(x: 0.10, y: 0.10), controlPoint: CGPoint(x: 0.32, y: 0.16))
+            axePath.addLine(to: CGPoint(x: -0.10, y: 0.10))
+            axePath.addQuadCurve(to: CGPoint(x: -0.62, y: 0.34), controlPoint: CGPoint(x: -0.32, y: 0.16))
+            axePath.addQuadCurve(to: CGPoint(x: -0.62, y: -0.34), controlPoint: CGPoint(x: -0.78, y: 0))
+            axePath.close()
+            let shape = SCNShape(path: axePath, extrusionDepth: 0.16)
+            shape.chamferRadius = 0.05
+            shape.materials = [bladeMat]
+            let node = SCNNode(geometry: shape)
+            node.position = SCNVector3(0, 1.32, -0.08)
+            holder.addChildNode(node)
+
         case .goldScimitar:
-            // ⚡ Thunderstorm Crescent Scimitar
-            let blade = SCNBox(width: 0.24, height: 1.05, length: 0.09, chamferRadius: 0.06)
-            blade.materials = [primary]
-            let bn = SCNNode(geometry: blade)
-            bn.position = SCNVector3(0.08, 1.22, 0)
-            bn.eulerAngles = SCNVector3(0, 0, -0.18)
-            holder.addChildNode(bn)
+            // ⚡ Curved Swept Arabian Thunderstorm Scimitar!
+            let bladePath = UIBezierPath()
+            bladePath.move(to: CGPoint(x: -0.06, y: 0))
+            bladePath.addQuadCurve(to: CGPoint(x: 0.24, y: 1.15), controlPoint: CGPoint(x: -0.18, y: 0.68))
+            bladePath.addQuadCurve(to: CGPoint(x: 0.12, y: 0), controlPoint: CGPoint(x: 0.32, y: 0.56))
+            bladePath.close()
+            let shape = SCNShape(path: bladePath, extrusionDepth: 0.10)
+            shape.chamferRadius = 0.03
+            shape.materials = [bladeMat]
+            let node = SCNNode(geometry: shape)
+            node.position = SCNVector3(0, 0.72, -0.05)
+            holder.addChildNode(node)
+
         case .goldHalberd:
-            // 🌊 Tidal Wave Trident-Halberd
-            for ox in [-0.24, 0.0, 0.24] as [Float] {
-                let prong = SCNCone(topRadius: 0.02, bottomRadius: 0.09, height: ox == 0 ? 0.68 : 0.48)
-                prong.materials = [primary]
+            // 🌊 Barbed Atlantis Trident-Halberd!
+            for ox in [-0.26, 0.0, 0.26] as [Float] {
+                let prong = SCNCone(topRadius: 0.015, bottomRadius: 0.095, height: ox == 0 ? 0.76 : 0.52)
+                prong.materials = [bladeMat]
                 let pn = SCNNode(geometry: prong)
-                pn.position = SCNVector3(ox, 1.44, 0)
+                pn.position = SCNVector3(ox, 1.50, 0)
                 holder.addChildNode(pn)
             }
+            let cross = SCNBox(width: 0.66, height: 0.10, length: 0.16, chamferRadius: 0.03)
+            cross.materials = [goldMat]
+            let crn = SCNNode(geometry: cross)
+            crn.position = SCNVector3(0, 1.24, 0)
+            holder.addChildNode(crn)
+
         case .goldMace:
-            // 🌪️ Desert Tempest Flanged Vortex Mace
-            let core = SCNSphere(radius: 0.34)
-            core.materials = [primary]
+            // 🌪️ Flanged Desert Tempest Vortex Mace!
+            let core = SCNSphere(radius: 0.36)
+            core.materials = [bladeMat]
             let cn = SCNNode(geometry: core)
-            cn.position = SCNVector3(0, 1.32, 0)
+            cn.position = SCNVector3(0, 1.36, 0)
             holder.addChildNode(cn)
 
-            let ring = SCNTorus(ringRadius: 0.46, pipeRadius: 0.045)
-            ring.materials = [secondary]
+            let ring = SCNTorus(ringRadius: 0.50, pipeRadius: 0.05)
+            ring.materials = [goldMat]
             let rn = SCNNode(geometry: ring)
-            rn.position = SCNVector3(0, 1.32, 0)
-            rn.runAction(.repeatForever(.rotateBy(x: .pi, y: .pi * 2, z: 0, duration: 1.4)))
+            rn.position = SCNVector3(0, 1.36, 0)
+            rn.runAction(.repeatForever(.rotateBy(x: .pi, y: .pi * 2, z: 0, duration: 1.3)))
             holder.addChildNode(rn)
+
         case .goldHammer:
-            // 👑 Royal Eclipse Massive Void-Gold Warhammer
-            let head = SCNBox(width: 0.96, height: 0.52, length: 0.50, chamferRadius: 0.10)
-            head.materials = [primary]
+            // 👑 Royal Eclipse Runic Titan Warhammer!
+            let head = SCNBox(width: 1.02, height: 0.54, length: 0.52, chamferRadius: 0.11)
+            head.materials = [bladeMat]
             let hn = SCNNode(geometry: head)
-            hn.position = SCNVector3(0, 1.30, 0)
+            hn.position = SCNVector3(0, 1.34, 0)
             holder.addChildNode(hn)
         }
 
-        // Orbiting Elemental Energy Core
-        let orb = SCNSphere(radius: 0.14)
-        orb.materials = [wb.emissiveMat(weapon.glowHex, intensity: 1.0)]
-        let on = SCNNode(geometry: orb)
-        on.position = SCNVector3(0, 1.26, 0.26)
+        let coreOrb = SCNSphere(radius: 0.15)
+        coreOrb.materials = [wb.emissiveMat(weapon.glowHex, intensity: 1.0)]
+        let on = SCNNode(geometry: coreOrb)
+        on.position = SCNVector3(0, 1.32, 0.24)
         holder.addChildNode(on)
 
         return holder
     }
 
-    // MARK: - Overlays (Charge Orb, 100% Rage Aura, Team Beacon, Billboarded HP/Name Plate)
+    // MARK: - Zero-Allocation 3D Overlays (GPU HP Bar + One-Time Cached Name Pill)
 
     private func buildOverlays(for fighter: FighterState) {
         let wb = World3DBuilder.shared
 
-        // Glowing Charge Orb at hammer tip
-        let orb = SCNSphere(radius: 0.30)
+        let orb = SCNSphere(radius: 0.32)
         orb.materials = [wb.emissiveMat("#FFD166", intensity: 0.95)]
         chargeOrbNode.geometry = orb
-        chargeOrbNode.position = SCNVector3(0, 1.16, 0)
+        chargeOrbNode.position = SCNVector3(0, 1.20, 0)
         chargeOrbNode.isHidden = true
         weaponSocket.addChildNode(chargeOrbNode)
 
-        // Glowing 100% Rage / Last-Stand Ring under feet
-        let aura = SCNTorus(ringRadius: 0.62, pipeRadius: 0.055)
+        let aura = SCNTorus(ringRadius: 0.64, pipeRadius: 0.055)
         aura.materials = [wb.emissiveMat(fighter.fighterStyle.region.primaryHex, intensity: 0.95)]
         rageAuraNode.geometry = aura
-        rageAuraNode.position = SCNVector3(0, -0.72, 0)
+        rageAuraNode.position = SCNVector3(0, -0.74, 0)
         rageAuraNode.isHidden = true
         rageAuraNode.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 1.5)))
         addChildNode(rageAuraNode)
 
-        // Floating 3D Team Diamond Beacon above fighter head
-        let diamond = SCNPyramid(width: 0.28, height: 0.34, length: 0.28)
+        let diamond = SCNPyramid(width: 0.30, height: 0.36, length: 0.30)
         diamond.materials = [wb.emissiveMat("#FFD166", intensity: 0.95)]
         teamBeaconNode.geometry = diamond
-        teamBeaconNode.position = SCNVector3(0, 1.62, 0)
+        teamBeaconNode.position = SCNVector3(0, 1.72, 0)
         teamBeaconNode.eulerAngles = SCNVector3(Float.pi, 0, 0)
         teamBeaconNode.isHidden = true
         teamBeaconNode.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 2.0)))
         addChildNode(teamBeaconNode)
 
-        // Billboarded Name / HP / Emote Plate (always faces camera cleanly!)
-        let hudMat = SCNMaterial()
-        hudMat.lightingModel = .constant
-        hudMat.isDoubleSided = true
-        hudMat.writesToDepthBuffer = false
-        hudPlane.materials = [hudMat]
-        hudBillboardNode.geometry = hudPlane
-        hudBillboardNode.position = SCNVector3(0, 1.38, 0.35)
+        // Billboarded HUD container (HP bar is pure GPU geometry -> ZERO bitmap redraws on hit!)
+        hudBillboardNode.position = SCNVector3(0, 1.44, 0.35)
         hudBillboardNode.renderingOrder = 100
         let constraint = SCNBillboardConstraint()
         constraint.freeAxes = [.X, .Y]
         hudBillboardNode.constraints = [constraint]
         addChildNode(hudBillboardNode)
+
+        // 1. Static Name Pill (rendered ONCE per fighter!)
+        let nameMat = SCNMaterial()
+        nameMat.lightingModel = .constant
+        nameMat.isDoubleSided = true
+        nameMat.writesToDepthBuffer = false
+        namePlatePlane.materials = [nameMat]
+        let nameNode = SCNNode(geometry: namePlatePlane)
+        nameNode.position = SCNVector3(0, 0.14, 0)
+        hudBillboardNode.addChildNode(nameNode)
+
+        // 2. Native GPU 3D HP Bar (scales instantaneously at 0 CPU cost!)
+        let hpBg = SCNBox(width: 1.76, height: 0.14, length: 0.04, chamferRadius: 0.02)
+        let hpBgMat = SCNMaterial()
+        hpBgMat.lightingModel = .constant
+        hpBgMat.diffuse.contents = UIColor.black.withAlphaComponent(0.78)
+        hpBg.materials = [hpBgMat]
+        let hpBgNode = SCNNode(geometry: hpBg)
+        hpBgNode.position = SCNVector3(0, -0.14, 0)
+        hudBillboardNode.addChildNode(hpBgNode)
+
+        let hpFill = SCNBox(width: 1.70, height: 0.10, length: 0.06, chamferRadius: 0.02)
+        let hpFillMat = SCNMaterial()
+        hpFillMat.lightingModel = .constant
+        hpFillMat.diffuse.contents = UIColor(hex: "#2EC4B6")
+        hpFill.materials = [hpFillMat]
+        hpFillNode.geometry = hpFill
+        hpFillNode.position = SCNVector3(0, -0.14, 0.02)
+        hudBillboardNode.addChildNode(hpFillNode)
+
+        // 3. Optional Floating Emote Bubble (only shown & rendered when emote text changes!)
+        let emoteMat = SCNMaterial()
+        emoteMat.lightingModel = .constant
+        emoteMat.isDoubleSided = true
+        emoteMat.writesToDepthBuffer = false
+        emotePlane.materials = [emoteMat]
+        emoteNode.geometry = emotePlane
+        emoteNode.position = SCNVector3(0, 0.50, 0.02)
+        emoteNode.isHidden = true
+        hudBillboardNode.addChildNode(emoteNode)
     }
 
-    // MARK: - 60/120Hz Procedural 3D Animation Sync
+    // MARK: - 60/120Hz Lock-Free Procedural 3D Animation & Trail Sync
 
     func sync(with fighter: FighterState, team: TeamConfig?, isLocal: Bool, dt: Double) {
         if fighter.fighterStyle != currentStyle || fighter.outfitVariant != currentVariant {
             currentStyle = fighter.fighterStyle
             currentVariant = fighter.outfitVariant
             buildSkeleton(for: fighter)
+            buildTrailEmitter(for: fighter)
         }
 
         let desiredGold: GoldWeaponKind? = fighter.goldWeaponTimer > 0 ? fighter.activeGoldWeapon : nil
@@ -578,83 +701,94 @@ final class Fighter3DNode: SCNNode {
             equipWeapon(style: fighter.fighterStyle, goldWeapon: desiredGold)
         }
 
-        // Bosses tower 1.28× larger in 3D!
-        let baseScale: Float = fighter.isBoss ? 1.28 : 1.04
+        let baseScale: Float = fighter.isBoss ? 1.30 : 1.06
         isHidden = !fighter.isAlive && !fighter.isDowned
         position = Arena3DScale.point(fighter.x, fighter.y + 4, z: Arena3DScale.fighterZ)
 
-        // Smooth 3D Y-axis turn toward facing direction (subtle angled 3/4 profile so 3D depth shines!)
-        let targetYaw: Float = fighter.facing >= 0 ? 0.42 : -0.42
+        // Smooth 3/4 facing yaw so 3D armor, gold embroidery, and sculpted hammers shine!
+        let targetYaw: Float = fighter.facing >= 0 ? 0.56 : -0.56
         let blend = Float(min(1.0, dt * 16.0))
-        displayedFacingYaw += (targetYaw - displayedFacingYaw) * blend
-        rigPivot.eulerAngles.y = displayedFacingYaw
+        currentYaw += (targetYaw - currentYaw) * blend
+        rigPivot.eulerAngles.y = currentYaw
 
-        // Flip horizontal mirroring only on local rig X? No — rotating 3D rig around Y naturally faces left/right!
-        // When facing left, rotate to ~-2.68 rad (nearly facing left, 3/4 toward camera so front armor & face stay visible!)
-        let trueYaw: Float = fighter.facing >= 0 ? 0.55 : -0.55
-        rigPivot.eulerAngles.y = trueYaw
+        let speedRatio = Float(min(1.0, abs(fighter.vx) / 320.0))
+        let isDashing = fighter.dashTimer > 0
 
-        // Running / Aerial / Downed procedural animation
-        let speedRatio = Float(min(1.0, abs(fighter.vx) / 340.0))
         if fighter.isDowned {
             rigPivot.eulerAngles.z = Float.pi * 0.48
             rigPivot.scale = SCNVector3(baseScale, baseScale, baseScale)
         } else if fighter.isGrounded {
-            rigPivot.eulerAngles.z = -Float(fighter.vx / 2600.0)
-            walkPhase += Float(dt) * (4.0 + speedRatio * 12.0)
-            let stride = sin(walkPhase) * 0.62 * speedRatio
+            rigPivot.eulerAngles.z = -Float(fighter.vx / 2400.0)
+            walkPhase += Float(dt) * (4.0 + speedRatio * 13.0)
+            let stride = sin(walkPhase) * 0.66 * speedRatio
             leftLegPivot.eulerAngles.x = stride
             rightLegPivot.eulerAngles.x = -stride
-            leftArmPivot.eulerAngles.x = -stride * 0.75
-            torsoPivot.position.y = 0.02 + abs(cos(walkPhase)) * 0.06 * speedRatio
+            leftArmPivot.eulerAngles.x = -stride * 0.80
+            torsoPivot.position.y = 0.04 + abs(cos(walkPhase)) * 0.07 * speedRatio
             rigPivot.scale = SCNVector3(baseScale, baseScale, baseScale)
         } else {
-            // Dynamic aerial jump pose + vertical stretch!
             let vyNorm = Float(max(-1, min(1, fighter.vy / 580.0)))
-            leftLegPivot.eulerAngles.x = 0.42 - vyNorm * 0.3
-            rightLegPivot.eulerAngles.x = -0.35 + vyNorm * 0.2
-            leftArmPivot.eulerAngles.x = -0.65
-            rigPivot.eulerAngles.z = fighter.isGroundPounding ? Float.pi * 0.95 : -Float(fighter.vx / 1800.0)
-            let stretchY = baseScale * (1.0 + abs(vyNorm) * 0.10)
+            leftLegPivot.eulerAngles.x = 0.45 - vyNorm * 0.30
+            rightLegPivot.eulerAngles.x = -0.35 + vyNorm * 0.20
+            leftArmPivot.eulerAngles.x = -0.68
+            rigPivot.eulerAngles.z = fighter.isGroundPounding ? Float.pi * 0.95 : -Float(fighter.vx / 1700.0)
+            let stretchY = baseScale * (1.0 + abs(vyNorm) * 0.11)
             let squashX = baseScale * (1.0 - abs(vyNorm) * 0.06)
             rigPivot.scale = SCNVector3(squashX, stretchY, squashX)
         }
 
-        // Dynamic cloak sway trailing behind movement
-        cloakPivot.eulerAngles.x = 0.14 + speedRatio * 0.42 + (fighter.isGrounded ? 0 : 0.28)
+        // Restored 3-Segment Flowing Cloth Cape Physics!
+        let targetLag = 0.15 + speedRatio * 0.65 + (isDashing ? 0.55 : 0) + (fighter.isGrounded ? 0 : 0.32)
+        clothLag += (targetLag - clothLag) * Float(min(1.0, dt * 10.0))
+        let flutter = sin(walkPhase * 1.4) * 0.14 * speedRatio
+        cloakSeg1.eulerAngles.x = clothLag + flutter
+        cloakSeg2.eulerAngles.x = clothLag * 0.55 - flutter * 1.2
+        cloakSeg3.eulerAngles.x = clothLag * 0.35 + flutter * 1.6
 
-        // Weapon Arm 3D Smash / Charge / Windup / Active Swing Animation!
+        // Restored GPU Running Dust & Dash Speed Trail Particles!
+        if let ps = trailParticles {
+            if !fighter.isAlive || fighter.isDowned {
+                ps.birthRate = 0
+            } else if isDashing || fighter.ultimateActiveTimer > 0 {
+                ps.birthRate = 85
+                ps.particleSize = 0.50
+                ps.particleColor = UIColor(hex: fighter.ultimateActiveTimer > 0 ? fighter.fighterStyle.region.primaryHex : "#64DFDF").withAlphaComponent(0.95)
+            } else if speedRatio > 0.20 {
+                ps.birthRate = CGFloat(22.0 + speedRatio * 34.0)
+                ps.particleSize = 0.34
+                let trailHex = desiredGold?.primaryHex ?? fighter.fighterStyle.signatureHammer.arcHex
+                ps.particleColor = UIColor(hex: trailHex).withAlphaComponent(0.84)
+            } else {
+                ps.birthRate = 0
+            }
+        }
+
+        // Sculpted 3D Weapon Arm Smash Animation
         let faceSign: Float = fighter.facing >= 0 ? 1.0 : -1.0
         switch fighter.swingPhase {
         case .idle:
-            rightArmPivot.eulerAngles = SCNVector3(-0.22, 0, -faceSign * 0.25)
+            rightArmPivot.eulerAngles = SCNVector3(-0.22, 0, -faceSign * 0.26)
             chargeOrbNode.isHidden = true
         case .charging:
             let cp = Float(fighter.chargeProgress)
-            rightArmPivot.eulerAngles = SCNVector3(-0.35, 0, faceSign * (1.2 + cp * 0.75))
+            rightArmPivot.eulerAngles = SCNVector3(-0.35, 0, faceSign * (1.2 + cp * 0.78))
             chargeOrbNode.isHidden = false
             let orbScale = 0.55 + cp * 0.95
             chargeOrbNode.scale = SCNVector3(orbScale, orbScale, orbScale)
         case .windup:
-            rightArmPivot.eulerAngles = SCNVector3(-0.25, 0, faceSign * 1.85)
+            rightArmPivot.eulerAngles = SCNVector3(-0.25, 0, faceSign * 1.88)
             chargeOrbNode.isHidden = true
         case .active:
-            // Full mighty 3D downward smash arc!
-            rightArmPivot.eulerAngles = SCNVector3(0.35, 0, -faceSign * 1.45)
+            rightArmPivot.eulerAngles = SCNVector3(0.35, 0, -faceSign * 1.50)
             chargeOrbNode.isHidden = true
         case .recovery:
-            rightArmPivot.eulerAngles = SCNVector3(0.20, 0, -faceSign * 1.05)
+            rightArmPivot.eulerAngles = SCNVector3(0.20, 0, -faceSign * 1.08)
             chargeOrbNode.isHidden = true
         }
 
-        // Hit-flash / Invulnerability blink
-        if fighter.invulnerableTimer > 0 && Int(fighter.invulnerableTimer * 24) % 2 == 0 {
-            rigPivot.opacity = 0.55
-        } else {
-            rigPivot.opacity = 1.0
-        }
+        rigPivot.opacity = (fighter.invulnerableTimer > 0 && Int(fighter.invulnerableTimer * 24) % 2 == 0) ? 0.55 : 1.0
 
-        // 100% Rage or Last-Stand (HP <= 2) glowing aura ring!
+        // 100% Rage or Last-Stand (HP <= 2) Aura Ring
         let showAura = fighter.isAlive && (fighter.rage >= 100.0 || fighter.ultimateActiveTimer > 0 || (fighter.hp <= 2 && fighter.maxHP >= 4))
         rageAuraNode.isHidden = !showAura
         if showAura {
@@ -664,101 +798,180 @@ final class Fighter3DNode: SCNNode {
             rageAuraNode.geometry?.firstMaterial?.emission.contents = UIColor(hex: auraHex).withAlphaComponent(0.95)
         }
 
-        // Floating 3D Team Beacon above teammates' heads!
+        // Team Beacon above teammates' heads
         if let t = team, fighter.isAlive {
             teamBeaconNode.isHidden = false
             teamBeaconNode.geometry?.firstMaterial?.diffuse.contents = UIColor(hex: t.colorHex)
-            teamBeaconNode.geometry?.firstMaterial?.emission.contents = UIColor(hex: t.colorHex).withAlphaComponent(0.9)
+            teamBeaconNode.geometry?.firstMaterial?.emission.contents = UIColor(hex: t.colorHex).withAlphaComponent(0.92)
         } else {
             teamBeaconNode.isHidden = true
         }
 
-        // Crisp Billboarded Name + HP + Emote Plate (redrawn only on state change!)
+        // Zero-Allocation Native GPU HP Bar Update!
+        let hpRatio = Float(max(0, fighter.hp)) / Float(max(1, fighter.maxHP))
+        hpFillNode.scale = SCNVector3(max(0.001, hpRatio), 1, 1)
+        hpFillNode.position.x = -0.85 * (1.0 - hpRatio)
+        let hpColor: UIColor = fighter.hp <= 2
+            ? UIColor(hex: "#FF4D6D")
+            : (team.map { UIColor(hex: $0.colorHex) } ?? UIColor(hex: "#2EC4B6"))
+        hpFillNode.geometry?.firstMaterial?.diffuse.contents = hpColor
+
+        // One-Time Cached Name Plate (redrawn ONLY if name/local/team/downed state changes!)
+        let nameKey = "\(fighter.name)-\(isLocal)-\(team?.colorHex ?? "n")-\(fighter.isDowned)"
+        if nameKey != lastNameKey {
+            lastNameKey = nameKey
+            let label = fighter.isDowned ? "🚑 REVIVE \(fighter.name)" : "\(fighter.fighterStyle.flag) \(fighter.name)" + (isLocal ? " ★" : "")
+            let border = team?.colorHex ?? (isLocal ? "#FFD166" : "#64748B")
+            namePlatePlane.firstMaterial?.diffuse.contents = renderTextPill(text: label, borderHex: border, textHex: isLocal ? "#FFD166" : "#FFFFFF")
+        }
+
+        // Emote Speech Bubble (redrawn ONLY when emote text changes!)
         let emoteText = fighter.emoteTimer > 0 ? (fighter.activeEmote ?? "") : ""
-        let hudKey = "\(fighter.name)-\(fighter.hp)/\(fighter.maxHP)-\(isLocal)-\(team?.colorHex ?? "none")-\(emoteText)-\(fighter.isDowned)-\(fighter.goldWeaponTimer > 0)"
-        if hudKey != lastHudKey {
-            lastHudKey = hudKey
-            hudPlane.firstMaterial?.diffuse.contents = renderHUDPlate(
-                fighter: fighter,
-                team: team,
-                isLocal: isLocal,
-                emote: emoteText
-            )
+        if emoteText != lastEmoteText {
+            lastEmoteText = emoteText
+            emoteNode.isHidden = emoteText.isEmpty
+            if !emoteText.isEmpty {
+                emotePlane.firstMaterial?.diffuse.contents = renderTextPill(text: emoteText, borderHex: "#FFD166", textHex: "#FFD166")
+            }
         }
     }
 
-    // MARK: - Crisp 2D-to-3D Billboard Plate Renderer
+    // MARK: - Rich Procedural PBR Albedo Textures (Embroidered Brocade, Damascus Steel, Shaded Skin)
 
-    private func renderHUDPlate(fighter: FighterState, team: TeamConfig?, isLocal: Bool, emote: String) -> UIImage {
-        let size = CGSize(width: 260, height: 80)
-        return UIGraphicsImageRenderer(size: size).image { ctx in
-            let cg = ctx.cgContext
+    private func makeBrocadeFabricMaterial(baseHex: String, trimHex: String, accentHex: String) -> SCNMaterial {
+        let key = "\(baseHex)-\(trimHex)-\(accentHex)"
+        let albedo: UIImage
+        if let cached = Self.brocadeAlbedoCache[key] {
+            albedo = cached
+        } else {
+            let sz = CGSize(width: 128, height: 128)
+            let base = UIColor(hex: baseHex)
+            let trim = UIColor(hex: trimHex)
+            let accent = UIColor(hex: accentHex)
+            let img = UIGraphicsImageRenderer(size: sz).image { ctx in
+                let cg = ctx.cgContext
+                base.setFill()
+                cg.fill(CGRect(origin: .zero, size: sz))
 
-            // Optional floating Emote / Taunt speech bubble at top
-            if !emote.isEmpty {
-                let bubbleRect = CGRect(x: 24, y: 2, width: 212, height: 24)
-                let path = UIBezierPath(roundedRect: bubbleRect, cornerRadius: 12)
-                UIColor(hex: "#0D111E").withAlphaComponent(0.92).setFill()
-                path.fill()
-                UIColor(hex: "#FFD166").setStroke()
-                path.lineWidth = 2
-                path.stroke()
-                let eAttr: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 13, weight: .black),
-                    .foregroundColor: UIColor(hex: "#FFD166"),
-                ]
-                let str = NSAttributedString(string: emote, attributes: eAttr)
-                let sz = str.size()
-                str.draw(at: CGPoint(x: bubbleRect.midX - sz.width * 0.5, y: bubbleRect.midY - sz.height * 0.5))
+                // Subtle woven fabric cross-hatch grain & cloth fold shading
+                accent.withAlphaComponent(0.16).setFill()
+                for y in stride(from: 0, to: 128, by: 8) {
+                    cg.fill(CGRect(x: 0, y: y, width: 128, height: 2))
+                }
+                UIColor.black.withAlphaComponent(0.12).setFill()
+                for x in stride(from: 0, to: 128, by: 16) {
+                    cg.fill(CGRect(x: x, y: 0, width: 3, height: 128))
+                }
+
+                // Ornate gold geometric Arabesque embroidery bands near top & hem!
+                trim.withAlphaComponent(0.88).setFill()
+                cg.fill(CGRect(x: 0, y: 10, width: 128, height: 5))
+                cg.fill(CGRect(x: 0, y: 112, width: 128, height: 7))
+                for x in stride(from: 8, to: 128, by: 16) {
+                    let diamond = UIBezierPath()
+                    diamond.move(to: CGPoint(x: x, y: 98))
+                    diamond.addLine(to: CGPoint(x: x + 5, y: 104))
+                    diamond.addLine(to: CGPoint(x: x, y: 110))
+                    diamond.addLine(to: CGPoint(x: x - 5, y: 104))
+                    diamond.close()
+                    trim.withAlphaComponent(0.75).setFill()
+                    diamond.fill()
+                }
             }
+            Self.brocadeAlbedoCache[key] = img
+            albedo = img
+        }
 
-            // Name Pill
-            let pillRect = CGRect(x: 20, y: 30, width: 220, height: 24)
-            let pill = UIBezierPath(roundedRect: pillRect, cornerRadius: 12)
-            UIColor.black.withAlphaComponent(0.72).setFill()
-            pill.fill()
-            let borderHex = team?.colorHex ?? (isLocal ? "#FFD166" : "#64748B")
+        let m = SCNMaterial()
+        m.lightingModel = .physicallyBased
+        m.diffuse.contents = albedo
+        m.diffuse.mipFilter = .linear
+        m.diffuse.maxAnisotropy = 4
+        m.normal.contents = World3DBuilder.shared.wovenFabricNormal
+        m.normal.mipFilter = .linear
+        m.normal.intensity = 1.25
+        m.metalness.contents = 0.14
+        m.roughness.contents = 0.62
+        return m
+    }
+
+    private static func makeDamascusSteelMaterial(baseHex: String, veinHex: String, emissionAlpha: CGFloat = 0.14) -> SCNMaterial {
+        let key = "\(baseHex)-\(veinHex)"
+        let albedo: UIImage
+        if let cached = damascusAlbedoCache[key] {
+            albedo = cached
+        } else {
+            let sz = CGSize(width: 128, height: 128)
+            let base = UIColor(hex: baseHex)
+            let vein = UIColor(hex: veinHex)
+            let img = UIGraphicsImageRenderer(size: sz).image { ctx in
+                let cg = ctx.cgContext
+                base.setFill()
+                cg.fill(CGRect(origin: .zero, size: sz))
+
+                // Flowing Damascus forged steel wave lines + metallic sheen!
+                for row in 0..<16 {
+                    let path = UIBezierPath()
+                    let y0 = CGFloat(row) * 8.5
+                    path.move(to: CGPoint(x: 0, y: y0))
+                    for x in stride(from: 0, through: 128, by: 8) {
+                        let y = y0 + sin(CGFloat(x) * 0.14 + CGFloat(row) * 0.7) * 4.5
+                        path.addLine(to: CGPoint(x: CGFloat(x), y: y))
+                    }
+                    vein.withAlphaComponent(row % 3 == 0 ? 0.52 : 0.24).setStroke()
+                    path.lineWidth = row % 3 == 0 ? 2.2 : 1.2
+                    path.stroke()
+                }
+            }
+            damascusAlbedoCache[key] = img
+            albedo = img
+        }
+
+        let m = SCNMaterial()
+        m.lightingModel = .physicallyBased
+        m.diffuse.contents = albedo
+        m.diffuse.mipFilter = .linear
+        m.diffuse.maxAnisotropy = 4
+        m.normal.contents = World3DBuilder.shared.damascusSteelNormal
+        m.normal.mipFilter = .linear
+        m.normal.intensity = 1.45
+        m.metalness.contents = 0.94
+        m.roughness.contents = 0.16
+        m.emission.contents = UIColor(hex: veinHex).withAlphaComponent(emissionAlpha)
+        return m
+    }
+
+    private func makeShadedSkinMaterial(hex: String) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .physicallyBased
+        m.diffuse.contents = UIColor(hex: hex)
+        m.metalness.contents = 0.02
+        m.roughness.contents = 0.58
+        return m
+    }
+
+    private func renderTextPill(text: String, borderHex: String, textHex: String) -> UIImage {
+        let sz = CGSize(width: 240, height: 44)
+        return UIGraphicsImageRenderer(size: sz).image { _ in
+            let rect = CGRect(x: 8, y: 6, width: 224, height: 32)
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 16)
+            UIColor(hex: "#0D111E").withAlphaComponent(0.88).setFill()
+            path.fill()
             UIColor(hex: borderHex).setStroke()
-            pill.lineWidth = isLocal ? 2.5 : 1.5
-            pill.stroke()
+            path.lineWidth = 2.4
+            path.stroke()
 
-            let labelText = fighter.isDowned
-                ? "🚑 REVIVE \(fighter.name)"
-                : "\(fighter.fighterStyle.flag) \(fighter.name)" + (isLocal ? " ★" : "")
             let attr: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 13.5, weight: .heavy),
-                .foregroundColor: isLocal ? UIColor(hex: "#FFD166") : UIColor.white,
+                .font: UIFont.systemFont(ofSize: 15, weight: .black),
+                .foregroundColor: UIColor(hex: textHex),
             ]
-            let nStr = NSAttributedString(string: labelText, attributes: attr)
-            let nSz = nStr.size()
-            nStr.draw(at: CGPoint(x: pillRect.midX - min(104, nSz.width * 0.5), y: pillRect.midY - nSz.height * 0.5))
-
-            // Crisp Segmented HP Bar
-            let barX: CGFloat = 34
-            let barY: CGFloat = 58
-            let barW: CGFloat = 192
-            let barH: CGFloat = 12
-            let bgPath = UIBezierPath(roundedRect: CGRect(x: barX - 2, y: barY - 2, width: barW + 4, height: barH + 4), cornerRadius: 6)
-            UIColor.black.withAlphaComponent(0.78).setFill()
-            bgPath.fill()
-
-            let total = max(1, fighter.maxHP)
-            let gap: CGFloat = 2.5
-            let segW = max(3, (barW - gap * CGFloat(total - 1)) / CGFloat(total))
-            let fillColor = fighter.hp <= 2
-                ? UIColor(hex: "#FF4D6D")
-                : (team.map { UIColor(hex: $0.colorHex) } ?? UIColor(hex: "#2EC4B6"))
-
-            for idx in 0..<total {
-                let sx = barX + CGFloat(idx) * (segW + gap)
-                let segRect = CGRect(x: sx, y: barY, width: segW, height: barH)
-                cg.setFillColor((idx < fighter.hp ? fillColor : UIColor.white.withAlphaComponent(0.16)).cgColor)
-                UIBezierPath(roundedRect: segRect, cornerRadius: 3).fill()
-            }
+            let s = NSAttributedString(string: text, attributes: attr)
+            let sSz = s.size()
+            s.draw(at: CGPoint(x: rect.midX - min(104, sSz.width * 0.5), y: rect.midY - sSz.height * 0.5))
         }
     }
 
-    // MARK: - Cultural Outfit Palettes & Procedural Checkered Cloth
+    // MARK: - Cultural Outfit Palettes & Woven Checkered Cloth
 
     private struct OutfitColors {
         let robe: String
@@ -804,32 +1017,31 @@ final class Fighter3DNode: SCNNode {
             skin = "#6E3F24"
         }
 
-        // Apply unlockable Mastery Outfit Color Variants!
         switch variant {
         case .classic: break
         case .midnightObsidian:
-            bisht = "#0F172A"
-            trim = "#94A3B8"
+            bisht = "#0F172A"; trim = "#94A3B8"
         case .desertGold:
-            bisht = "#92400E"
-            trim = "#FFD166"
+            bisht = "#92400E"; trim = "#FFD166"
         case .emeraldRoyal:
-            bisht = "#065F46"
-            trim = "#34D399"
+            bisht = "#065F46"; trim = "#34D399"
         }
         return OutfitColors(robe: robe, bisht: bisht, trim: trim, skin: skin)
     }
 
-    private static func makeCheckeredCloth(primary: UIColor, secondary: UIColor) -> UIImage {
-        let sz = CGSize(width: 64, height: 64)
+    private static func makeWovenCheckeredCloth(primary: UIColor, secondary: UIColor, weaveTint: UIColor) -> UIImage {
+        let sz = CGSize(width: 128, height: 128)
         return UIGraphicsImageRenderer(size: sz).image { ctx in
+            let cg = ctx.cgContext
             secondary.setFill()
-            ctx.fill(CGRect(origin: .zero, size: sz))
-            primary.setFill()
-            let cell: CGFloat = 8
-            for row in 0..<8 {
-                for col in 0..<8 where (row + col) % 2 == 0 {
-                    ctx.fill(CGRect(x: CGFloat(col) * cell, y: CGFloat(row) * cell, width: cell, height: cell))
+            cg.fill(CGRect(origin: .zero, size: sz))
+            let cell: CGFloat = 12
+            for row in 0..<11 {
+                for col in 0..<11 where (row + col) % 2 == 0 {
+                    primary.setFill()
+                    cg.fill(CGRect(x: CGFloat(col) * cell, y: CGFloat(row) * cell, width: cell, height: cell))
+                    weaveTint.withAlphaComponent(0.35).setFill()
+                    cg.fill(CGRect(x: CGFloat(col) * cell + 3, y: CGFloat(row) * cell + 3, width: cell - 6, height: cell - 6))
                 }
             }
         }

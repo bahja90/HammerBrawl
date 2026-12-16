@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.25';
+export const APP_VERSION = '0.26';
 
 export const LANGUAGES = [
   { id: 'en', flag: '🇬🇧', label: 'English', rtl: false },
@@ -25,8 +25,8 @@ export const COPY = {
     navSupport: 'Support',
     navPrivacy: 'Privacy',
     previewHint: 'Try Neon Warp Portals, Combo Chains & all 5 Regional Heroes below! Move A/D, Jump W/Space, Drop S, Smash J/Click, Dash-Parry Shift & Ultimate U!',
-    whatsNewTitle: 'New in v0.25 — Full 3D PBR Metal Engine (SceneKit)',
-    whatsNewSub: 'Rebuilt in true 3D from the classic side-brawler perspective! Articulated 3D Arabian warriors, beveled PBR platforms with real-time shadows, 3D Elemental Weapons, 3D World Toys & dynamic 3D perspective camera.',
+    whatsNewTitle: 'New in v0.26 — Locked 60fps 3D PBR Textures & Cloth/Speed Trails',
+    whatsNewSub: 'Massive 3D performance & fidelity overhaul! Flattened Metal draw calls, HDR IBL reflections, embroidered Arabesque brocade & Damascus steel PBR textures, sculpted curved weapons, and restored running cloth + speed trails.',
     ultimatesTitle: '5 Regional Hero Ultimates',
     ultimatesSub: 'Fill your Rage bar by dealing and tanking hits, then unleash your region’s signature superpower with the glowing ULT button (or L2 on controllers).',
     elementsTitle: '5 Elemental Premium Weapons',
@@ -52,8 +52,8 @@ export const COPY = {
     navSupport: 'الدعم',
     navPrivacy: 'الخصوصية',
     previewHint: 'جرّب بوابات الانتقال في نيون وسلسلة الكومبو وأبطال المناطق الـ ٥ تحت! حركة A/D، قفز W/Space، نزول S، ضرب J، صد Shift، ضربة خارقة U!',
-    whatsNewTitle: 'جديد الإصدار 0.25 — محرك 3D حقيقي بتقنية SceneKit PBR Metal',
-    whatsNewSub: 'تحويل كامل لعالم اللعب إلى 3D حقيقي مع الحفاظ على نفس زاوية الكاميرا الكلاسيكية! مقاتلون ثلاثيو الأبعاد بأزياء عربية ومطارق 3D، منصات مجسمة بظلال حقيقية، وتأثيرات قتال ثلاثية الأبعاد!',
+    whatsNewTitle: 'جديد الإصدار 0.26 — سلاسة 60 إطار ثابتة وخامات 3D فاخرة ومسارات الحركة',
+    whatsNewSub: 'تحسين جذري للأداء والجودة في الـ 3D! إضاءة IBL، خامات مطرّزة للأزياء وفولاذ دمشقي للأسلحة المنحوتة، واستعادة مسارات الجري والعباءة المتحركة خلف المقاتلين!',
     ultimatesTitle: '٥ ضربات خارقة حسب المنطقة',
     ultimatesSub: 'عبّي عدّاد الغضب بالضرب والتحمّل، وبعدها يظهر زر الضربة الخارقة المتوهج لإطلاق قوة منطقتك الخاصة!',
     elementsTitle: '٥ أسلحة عنصرية أسطورية',

@@ -2,9 +2,11 @@ import SceneKit
 import SwiftUI
 import UIKit
 
-/// True 3D PBR Metal SceneKit Arena View (2.5D Smash-Bros Side Perspective, up to 120Hz ProMotion).
+/// High-Performance True 3D PBR Metal SceneKit Arena View (2.5D Smash-Bros Side Perspective).
+/// Note: Intentionally takes `let session` (not `@ObservedObject`) so SwiftUI never re-evaluates
+/// `updateUIView` 60×/sec during combat — all updates stream directly via `onSnapshotUpdated`!
 public struct Arena3DView: UIViewRepresentable {
-    @ObservedObject var session: SessionController
+    let session: SessionController
 
     public init(session: SessionController) {
         self.session = session
@@ -19,8 +21,10 @@ public struct Arena3DView: UIViewRepresentable {
             SCNView.Option.preferredRenderingAPI.rawValue: SCNRenderingAPI.metal.rawValue,
         ])
         view.backgroundColor = UIColor(hex: "#080D1C")
-        view.antialiasingMode = .multisampling4X
-        view.preferredFramesPerSecond = max(60, min(120, UIScreen.main.maximumFramesPerSecond))
+        // 2× MSAA on 3× Retina screens is razor-sharp while cutting GPU fill-rate bandwidth in half!
+        view.antialiasingMode = .multisampling2X
+        // Lock to crisp 60fps matching the 60Hz deterministic simulation -> silky frame pacing, zero jitter!
+        view.preferredFramesPerSecond = 60
         view.autoenablesDefaultLighting = false
         view.allowsCameraControl = false
         view.isPlaying = true
@@ -32,12 +36,14 @@ public struct Arena3DView: UIViewRepresentable {
 
         view.scene = renderer.scene
         view.pointOfView = renderer.cameraNode
-        view.delegate = renderer
 
-        session.onSnapshotUpdated = { [weak renderer] snap in
-            Task { @MainActor in
-                renderer?.applySnapshot(snap)
+        session.onSnapshotUpdated = { [weak renderer, weak session] snap in
+            guard let renderer else { return }
+            if let session {
+                renderer.configure(localPlayerId: session.localPlayerId)
+                renderer.setSpectateTarget(session.spectateTargetId)
             }
+            renderer.applySnapshot(snap)
         }
         return view
     }
@@ -48,9 +54,10 @@ public struct Arena3DView: UIViewRepresentable {
     }
 }
 
-/// Drives the live 3D SceneKit world at 60–120Hz from Hammer Brawl's deterministic `GameSnapshot` stream.
+/// Drives the live 3D SceneKit world cleanly at locked 60fps with ZERO render-thread Task hops,
+/// ZERO implicit SCNTransaction animations, flattened static world batching, and GPU particle bursts!
 @MainActor
-public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
+public final class Arena3DRenderer: NSObject {
     let scene = SCNScene()
     let cameraNode = SCNNode()
 
@@ -73,17 +80,17 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
     private let hazardNode = SCNNode()
     private let victorySpotlightNode = SCNNode()
 
-    private var latestSnapshot: GameSnapshot?
     private var localPlayerId: String = ""
     private var spectateTargetId: String? = nil
     private var lastEventId: UInt64 = 0
-    private var lastFrameTime: TimeInterval = 0
+    private var lastUpdateTime: TimeInterval = 0
+    private var simClock: TimeInterval = 0
     private var shakeTrauma: Float = 0
 
     // Smoothed 3D camera state
     private var camX: Float = 22.4
     private var camY: Float = 11.0
-    private var camZ: Float = 24.0
+    private var camZ: Float = 20.0
     private var camYaw: Float = 0.0
 
     override init() {
@@ -97,20 +104,16 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
         scene.rootNode.addChildNode(fighterLayer)
         scene.rootNode.addChildNode(fxLayer)
 
-        // True 3D Perspective Side-View Camera (Smash-Bros style 38° FOV with crisp depth parallax!)
+        // True 3D Perspective Side-View Camera (38° FOV — HDR bloom disabled for locked 60fps mobile Metal!)
         let cam = SCNCamera()
         cam.fieldOfView = 38
         cam.zNear = 0.5
-        cam.zFar = 140
-        cam.wantsHDR = true
-        cam.bloomIntensity = 0.42
-        cam.bloomThreshold = 0.82
-        cam.bloomBlurRadius = 6.0
+        cam.zFar = 135
+        cam.wantsHDR = false
         cameraNode.camera = cam
         cameraNode.position = SCNVector3(camX, camY, camZ)
         scene.rootNode.addChildNode(cameraNode)
 
-        // 3D Victory Golden Volumetric Spotlight Beam
         let cone = SCNCone(topRadius: 0.55, bottomRadius: 2.8, height: 10.0)
         let coneMat = SCNMaterial()
         coneMat.lightingModel = .constant
@@ -122,7 +125,6 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
         victorySpotlightNode.isHidden = true
         scene.rootNode.addChildNode(victorySpotlightNode)
 
-        // 3D Sudden Death Storm Frame + Stage Hazard containers
         stormFrameNode.isHidden = true
         scene.rootNode.addChildNode(stormFrameNode)
 
@@ -138,7 +140,17 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
         self.spectateTargetId = id
     }
 
+    /// Synchronous 60Hz snapshot application inside `SCNTransaction.disableActions = true`
+    /// -> zero render-thread lock contention, zero Task allocations, silky-smooth 60fps pacing!
     func applySnapshot(_ snapshot: GameSnapshot) {
+        let now = CACurrentMediaTime()
+        let dt = lastUpdateTime == 0 ? (1.0 / 60.0) : min(0.05, max(0.008, now - lastUpdateTime))
+        lastUpdateTime = now
+        simClock += dt
+
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+
         if !hasBuiltInitialMap || snapshot.mapId != currentMapId {
             hasBuiltInitialMap = true
             currentMapId = snapshot.mapId
@@ -146,14 +158,26 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
             rebuildStaticMap()
             clearDynamicNodes()
         }
-        latestSnapshot = snapshot
+
+        syncMovingPlatforms(snapshot)
+        syncBarricades(snapshot)
+        syncWorldToys(snapshot, time: simClock)
+        syncPickups(snapshot, time: simClock)
+        syncCrown(snapshot, time: simClock)
+        syncStorm(snapshot)
+        syncHazard(snapshot, time: simClock)
+        syncFighters(snapshot, dt: dt)
+        processEvents(snapshot)
+        update3DCamera(snapshot, dt: dt, time: simClock)
+
+        SCNTransaction.commit()
     }
 
     private func rebuildStaticMap() {
         World3DBuilder.shared.buildStaticWorld(for: arenaMap, into: staticWorldLayer, scene: scene)
         camX = Arena3DScale.toMeters(arenaMap.width * 0.5)
         camY = Arena3DScale.toMeters(arenaMap.height * 0.44)
-        camZ = 24.0
+        camZ = 21.0
     }
 
     private func clearDynamicNodes() {
@@ -170,31 +194,6 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
         crownNode?.removeFromParentNode()
         crownNode = nil
         lastEventId = 0
-    }
-
-    // MARK: - SceneKit Render Loop (60–120Hz)
-
-    public nonisolated func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-        Task { @MainActor [weak self] in
-            self?.stepFrame(time: time)
-        }
-    }
-
-    private func stepFrame(time: TimeInterval) {
-        let dt = lastFrameTime == 0 ? (1.0 / 60.0) : min(0.05, max(0.004, time - lastFrameTime))
-        lastFrameTime = time
-        guard let snap = latestSnapshot else { return }
-
-        syncMovingPlatforms(snap)
-        syncBarricades(snap)
-        syncWorldToys(snap, time: time)
-        syncPickups(snap, time: time)
-        syncCrown(snap, time: time)
-        syncStorm(snap)
-        syncHazard(snap, time: time)
-        syncFighters(snap, dt: dt)
-        processEvents(snap)
-        update3DCamera(snap, dt: dt, time: time)
     }
 
     // MARK: - 3D Entity Synchronization
@@ -406,7 +405,7 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
         }
     }
 
-    // MARK: - 3D Combat VFX Engine
+    // MARK: - Single-Draw-Call GPU Particle Burst VFX Engine (Zero Node Spam!)
 
     private func processEvents(_ snap: GameSnapshot) {
         for event in snap.events where event.id > lastEventId {
@@ -416,109 +415,106 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
     }
 
     private func handleCombatEvent(_ event: CombatEvent, in snap: GameSnapshot) {
-        let pos = Arena3DScale.point(event.x, event.y, z: 0.2)
+        let pos = Arena3DScale.point(event.x, event.y, z: 0.25)
 
         switch event.kind {
         case .hit:
-            shakeTrauma = min(1.0, shakeTrauma + 0.28)
-            spawn3DSparks(at: pos, hex: "#FFD166", count: 14, speed: 4.5)
-            spawn3DShockwave(at: pos, hex: "#FF9F1C", maxRadius: 1.55)
+            shakeTrauma = min(1.0, shakeTrauma + 0.26)
+            spawnGPUSparkBurst(at: pos, hex: "#FFD166", count: 28, speed: 5.5)
+            spawn3DShockwave(at: pos, hex: "#FF9F1C", maxRadius: 1.5)
 
         case .heavySwing:
-            shakeTrauma = min(1.0, shakeTrauma + 0.16)
-            spawn3DSparks(at: pos, hex: "#FFD166", count: 8, speed: 3.0)
+            shakeTrauma = min(1.0, shakeTrauma + 0.15)
+            spawnGPUSparkBurst(at: pos, hex: "#FFD166", count: 16, speed: 3.6)
 
         case .clash:
-            shakeTrauma = min(1.0, shakeTrauma + 0.45)
+            shakeTrauma = min(1.0, shakeTrauma + 0.44)
             spawn3DShockwave(at: pos, hex: "#FFFFFF", maxRadius: 2.2)
-            spawn3DSparks(at: pos, hex: "#38BDF8", count: 22, speed: 6.0)
+            spawnGPUSparkBurst(at: pos, hex: "#38BDF8", count: 44, speed: 7.0)
 
         case .perfectParry:
             shakeTrauma = min(1.0, shakeTrauma + 0.42)
-            spawn3DShockwave(at: pos, hex: "#64DFDF", maxRadius: 2.5)
-            spawn3DSparks(at: pos, hex: "#64DFDF", count: 24, speed: 6.2)
+            spawn3DShockwave(at: pos, hex: "#64DFDF", maxRadius: 2.6)
+            spawnGPUSparkBurst(at: pos, hex: "#64DFDF", count: 48, speed: 7.5)
 
         case .teamCrush:
-            shakeTrauma = min(1.0, shakeTrauma + 0.58)
+            shakeTrauma = min(1.0, shakeTrauma + 0.56)
             spawn3DShockwave(at: pos, hex: "#FFD166", maxRadius: 3.0)
             spawn3DShockwave(at: pos, hex: "#64DFDF", maxRadius: 2.0)
-            spawn3DSparks(at: pos, hex: "#FFD166", count: 28, speed: 7.2)
+            spawnGPUSparkBurst(at: pos, hex: "#FFD166", count: 55, speed: 8.0)
 
         case .wallSlam, .groundPoundLand:
-            shakeTrauma = min(1.0, shakeTrauma + 0.36)
+            shakeTrauma = min(1.0, shakeTrauma + 0.34)
             spawn3DShockwave(at: pos, hex: "#FFB703", maxRadius: 2.1)
-            spawn3DSparks(at: pos, hex: "#F59E0B", count: 16, speed: 5.0)
+            spawnGPUSparkBurst(at: pos, hex: "#F59E0B", count: 30, speed: 5.8)
 
         case .barricadeHit:
-            spawn3DSparks(at: pos, hex: "#D97706", count: 8, speed: 3.2)
+            spawnGPUSparkBurst(at: pos, hex: "#D97706", count: 18, speed: 3.8)
 
         case .barricadeBreak:
-            shakeTrauma = min(1.0, shakeTrauma + 0.32)
-            spawn3DSparks(at: pos, hex: "#FFD166", count: 20, speed: 5.8)
+            shakeTrauma = min(1.0, shakeTrauma + 0.30)
+            spawnGPUSparkBurst(at: pos, hex: "#FFD166", count: 40, speed: 6.4)
 
         case .eliminated, .ringOutKO:
-            shakeTrauma = min(1.0, shakeTrauma + 0.72)
+            shakeTrauma = min(1.0, shakeTrauma + 0.68)
             spawn3DShockwave(at: pos, hex: "#FF4D6D", maxRadius: 3.6)
             spawn3DShockwave(at: pos, hex: "#FFD166", maxRadius: 2.4)
-            spawn3DSparks(at: pos, hex: "#FF4D6D", count: 32, speed: 8.2)
+            spawnGPUSparkBurst(at: pos, hex: "#FF4D6D", count: 65, speed: 9.0)
             spawn3DKOTumble(at: pos)
 
         case .ultimateCast:
-            shakeTrauma = min(1.0, shakeTrauma + 0.78)
+            shakeTrauma = min(1.0, shakeTrauma + 0.74)
             let regionHex = snap.fighters.first(where: { $0.id == event.actorId })?.fighterStyle.region.primaryHex ?? "#FFD166"
-            spawn3DUltimateBurst(at: pos, hex: regionHex)
+            spawn3DShockwave(at: pos, hex: regionHex, maxRadius: 4.2)
+            spawnGPUSparkBurst(at: pos, hex: regionHex, count: 75, speed: 9.5)
 
         case .pickupCollect, .crownPickup, .teammateRevived:
             spawn3DShockwave(at: pos, hex: "#34D399", maxRadius: 2.0)
-            spawn3DSparks(at: pos, hex: "#FFD166", count: 16, speed: 4.4)
+            spawnGPUSparkBurst(at: pos, hex: "#FFD166", count: 32, speed: 5.0)
 
         case .worldToyTrigger:
             spawn3DShockwave(at: pos, hex: "#00F5FF", maxRadius: 2.2)
-            spawn3DSparks(at: pos, hex: "#00F5FF", count: 16, speed: 5.2)
+            spawnGPUSparkBurst(at: pos, hex: "#00F5FF", count: 32, speed: 5.8)
 
         case .jumpPad, .dash:
-            spawn3DSparks(at: pos, hex: "#64DFDF", count: 7, speed: 2.8)
+            spawnGPUSparkBurst(at: pos, hex: "#64DFDF", count: 16, speed: 3.5)
 
         case .hazardHit:
-            shakeTrauma = min(1.0, shakeTrauma + 0.50)
+            shakeTrauma = min(1.0, shakeTrauma + 0.48)
             spawn3DShockwave(at: pos, hex: "#FF4D29", maxRadius: 2.8)
-            spawn3DSparks(at: pos, hex: "#FF4D29", count: 22, speed: 6.4)
+            spawnGPUSparkBurst(at: pos, hex: "#FF4D29", count: 45, speed: 7.0)
 
         case .waveCleared, .roundWin, .seriesWin:
             spawn3DShockwave(at: pos, hex: "#FFD166", maxRadius: 4.0)
-            spawn3DSparks(at: pos, hex: "#FFD166", count: 30, speed: 7.0)
+            spawnGPUSparkBurst(at: pos, hex: "#FFD166", count: 65, speed: 8.0)
 
         default:
             break
         }
     }
 
-    private func spawn3DSparks(at pos: SCNVector3, hex: String, count: Int, speed: Float) {
-        let mat = World3DBuilder.shared.emissiveMat(hex, intensity: 1.0)
-        for _ in 0..<count {
-            let shard = SCNBox(width: 0.14, height: 0.06, length: 0.06, chamferRadius: 0.02)
-            shard.materials = [mat]
-            let node = SCNNode(geometry: shard)
-            node.position = pos
-            fxLayer.addChildNode(node)
+    private func spawnGPUSparkBurst(at pos: SCNVector3, hex: String, count: Int, speed: CGFloat) {
+        let ps = SCNParticleSystem()
+        ps.particleImage = World3DBuilder.shared.sparkGlowImage
+        ps.loops = false
+        ps.emissionDuration = 0.05
+        ps.birthRate = CGFloat(count) * 20.0
+        ps.particleLifeSpan = 0.38
+        ps.particleLifeSpanVariation = 0.16
+        ps.particleSize = 0.24
+        ps.particleSizeVariation = 0.10
+        ps.particleVelocity = speed
+        ps.particleVelocityVariation = speed * 0.45
+        ps.spreadingAngle = 180
+        ps.particleColor = UIColor(hex: hex)
+        ps.blendMode = .additive
+        ps.isAffectedByGravity = true
 
-            let theta = Float.random(in: 0...(Float.pi * 2))
-            let vz = Float.random(in: -0.45...0.75) * speed * 0.25
-            let mag = Float.random(in: 0.45...1.0) * speed * 0.32
-            let dx = CGFloat(cos(theta) * mag)
-            let dy = CGFloat(sin(theta) * mag + 0.35)
-            let dur = TimeInterval.random(in: 0.22...0.45)
-
-            node.runAction(.sequence([
-                .group([
-                    .moveBy(x: dx, y: dy, z: CGFloat(vz), duration: dur),
-                    .rotateBy(x: .pi * 2, y: .pi * 3, z: .pi, duration: dur),
-                    .scale(to: 0.1, duration: dur),
-                    .fadeOut(duration: dur),
-                ]),
-                .removeFromParentNode(),
-            ]))
-        }
+        let holder = SCNNode()
+        holder.position = pos
+        holder.addParticleSystem(ps)
+        fxLayer.addChildNode(holder)
+        holder.runAction(.sequence([.wait(duration: 0.65), .removeFromParentNode()]))
     }
 
     private func spawn3DShockwave(at pos: SCNVector3, hex: String, maxRadius: Float) {
@@ -532,8 +528,8 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
         let scale = CGFloat(maxRadius / 0.35)
         node.runAction(.sequence([
             .group([
-                .scale(to: scale, duration: 0.26),
-                .fadeOut(duration: 0.26),
+                .scale(to: scale, duration: 0.24),
+                .fadeOut(duration: 0.24),
             ]),
             .removeFromParentNode(),
         ]))
@@ -541,45 +537,24 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
 
     private func spawn3DKOTumble(at pos: SCNVector3) {
         let hammer = SCNBox(width: 0.62, height: 0.34, length: 0.32, chamferRadius: 0.06)
-        hammer.materials = [World3DBuilder.shared.metallicMat("#FFD166", metalness: 0.92, roughness: 0.18)]
+        hammer.materials = [World3DBuilder.shared.metallicMat("#FFD166", metalness: 0.94, roughness: 0.16, normal: World3DBuilder.shared.hammeredMetalNormal)]
         let node = SCNNode(geometry: hammer)
         node.position = pos
         fxLayer.addChildNode(node)
 
-        let dx = CGFloat(Float.random(in: -2.8...2.8))
-        let dz = CGFloat(Float.random(in: 2.2...5.0)) // Tumbles outward toward the 3D camera!
+        let dx = CGFloat(Float.random(in: -2.6...2.6))
+        let dz = CGFloat(Float.random(in: 2.2...4.8))
         node.runAction(.sequence([
             .group([
-                .moveBy(x: dx, y: 2.4, z: dz, duration: 0.72),
-                .rotateBy(x: .pi * 5, y: .pi * 4, z: .pi * 3, duration: 0.72),
-                .fadeOut(duration: 0.72),
+                .moveBy(x: dx, y: 2.4, z: dz, duration: 0.68),
+                .rotateBy(x: .pi * 5, y: .pi * 4, z: .pi * 3, duration: 0.68),
+                .fadeOut(duration: 0.68),
             ]),
             .removeFromParentNode(),
         ]))
     }
 
-    private func spawn3DUltimateBurst(at pos: SCNVector3, hex: String) {
-        let sphere = SCNSphere(radius: 0.65)
-        let mat = SCNMaterial()
-        mat.lightingModel = .constant
-        mat.diffuse.contents = UIColor(hex: hex).withAlphaComponent(0.55)
-        sphere.materials = [mat]
-        let node = SCNNode(geometry: sphere)
-        node.position = pos
-        fxLayer.addChildNode(node)
-
-        node.runAction(.sequence([
-            .group([
-                .scale(to: 5.2, duration: 0.42),
-                .fadeOut(duration: 0.42),
-            ]),
-            .removeFromParentNode(),
-        ]))
-        spawn3DShockwave(at: pos, hex: hex, maxRadius: 4.2)
-        spawn3DSparks(at: pos, hex: hex, count: 34, speed: 8.5)
-    }
-
-    // MARK: - Dynamic 3D Perspective Camera (Side-View + Subtle 3D Tilt + Winner Zoom!)
+    // MARK: - Dynamic 3D Perspective Camera
 
     private func update3DCamera(_ snap: GameSnapshot, dt: Double, time: TimeInterval) {
         let worldW = Arena3DScale.toMeters(arenaMap.width)
@@ -588,24 +563,22 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
 
         var targetX = worldW * 0.5
         var targetY = worldH * 0.46
-        var targetZ: Float = 24.5
+        var targetZ: Float = 22.0
         var targetYaw: Float = 0.0
 
         if snap.phase == .roundOver,
            let winId = snap.winnerId,
            let winner = snap.fighters.first(where: { $0.id == winId })
         {
-            // Dramatic 3D Champion Close-Up + Golden Volumetric Spotlight Beam!
             targetX = Arena3DScale.toMeters(winner.x)
             targetY = Arena3DScale.toMeters(winner.y) + 0.5
-            targetZ = 10.5
+            targetZ = 10.2
             targetYaw = Float(sin(time * 0.8)) * 0.14
             victorySpotlightNode.isHidden = false
             victorySpotlightNode.position = SCNVector3(targetX, targetY + 4.4, 0)
         } else {
             victorySpotlightNode.isHidden = true
 
-            // Focus on local player if alive, or spectated fighter, or center of live brawl
             let focusFighter: FighterState? = {
                 if let me = alive.first(where: { $0.id == localPlayerId }) { return me }
                 if let sid = spectateTargetId, let sp = alive.first(where: { $0.id == sid }) { return sp }
@@ -613,41 +586,36 @@ public final class Arena3DRenderer: NSObject, SCNSceneRendererDelegate {
             }()
 
             if alive.count == 2 && snap.isFinalDuel {
-                // Cinematic 1v1 Final Duel 3D framing!
                 let a = alive[0], b = alive[1]
                 targetX = Arena3DScale.toMeters((a.x + b.x) * 0.5)
                 targetY = Arena3DScale.toMeters((a.y + b.y) * 0.5) + 0.8
                 let span = Arena3DScale.toMeters(hypot(a.x - b.x, a.y - b.y))
-                targetZ = max(14.5, min(26.5, 11.5 + span * 1.15))
+                targetZ = max(14.0, min(25.5, 11.2 + span * 1.15))
             } else if let me = focusFighter {
-                // Tight responsive 3D side-view tracking with look-ahead & subtle 3D depth parallax!
-                let lookAhead = Float(me.facing) * 1.8 + Float(me.vx) * 0.004
+                let lookAhead = Float(me.facing) * 1.7 + Float(me.vx) * 0.004
                 targetX = Arena3DScale.toMeters(me.x) + lookAhead
                 targetY = Arena3DScale.toMeters(me.y) + 1.0
-                targetZ = 18.8
-                // Subtle ±5° 3D camera yaw as you move across the arena so you see the 3D sides of every block!
-                targetYaw = max(-0.09, min(0.09, (targetX - worldW * 0.5) * 0.004))
+                targetZ = 18.2
+                targetYaw = max(-0.08, min(0.08, (targetX - worldW * 0.5) * 0.004))
             }
         }
 
-        // Clamp comfortably inside the 3D arena
         targetX = max(7.0, min(worldW - 7.0, targetX))
         targetY = max(5.2, min(worldH - 4.8, targetY))
 
-        let lerp = Float(min(1.0, dt * 6.5))
+        let lerp = Float(min(1.0, dt * 7.2))
         camX += (targetX - camX) * lerp
         camY += (targetY - camY) * lerp
         camZ += (targetZ - camZ) * lerp
         camYaw += (targetYaw - camYaw) * lerp
 
-        // Decaying 3D Impact Trauma Shake
         var shakeX: Float = 0
         var shakeY: Float = 0
         if shakeTrauma > 0.001 {
-            let mag = shakeTrauma * shakeTrauma * 0.55
+            let mag = shakeTrauma * shakeTrauma * 0.48
             shakeX = Float.random(in: -mag...mag)
             shakeY = Float.random(in: -mag...mag)
-            shakeTrauma = max(0, shakeTrauma - Float(dt) * 2.2)
+            shakeTrauma = max(0, shakeTrauma - Float(dt) * 2.4)
         }
 
         cameraNode.position = SCNVector3(camX + shakeX, camY + shakeY, camZ)

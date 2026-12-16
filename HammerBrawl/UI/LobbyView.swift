@@ -18,7 +18,7 @@ public struct MenuView: View {
     }
 
     private var appVersionLabel: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.25"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.26"
         return "v\(short)"
     }
 
