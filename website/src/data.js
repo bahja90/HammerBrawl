@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.24';
+export const APP_VERSION = '0.25';
 
 export const LANGUAGES = [
   { id: 'en', flag: '🇬🇧', label: 'English', rtl: false },
@@ -14,7 +14,7 @@ export const COPY = {
   en: {
     badge: `LIVE • VERSION ${APP_VERSION} FOR IPHONE, IPAD & MAC`,
     heroTitle: 'HAMMER BRAWL',
-    heroSub: '22 Arabian Heroes at 120Hz ProMotion! Team Combo Specials (TEAM CRUSH!), Between-Round Stage Mutator Drafts, On-Demand Slow-Mo K.O. Replays, Last-Stand 1.5x Rage Surge, Map World Toys & Co-Op Wave Survival.',
+    heroSub: 'Now in TRUE 3D PBR Metal (SceneKit)! 22 articulated 3D Arabian Heroes with cultural headwear & custom 3D hammers, real-time 3D shadows, 3D Elemental Weapons, 3D World Toys, Team Crush Combos & 120Hz ProMotion.',
     ctaPrimary: 'Play Browser Mini-Brawl',
     ctaSecondary: 'Explore 5 Ultimates',
     navArena: 'Play Now',
@@ -25,8 +25,8 @@ export const COPY = {
     navSupport: 'Support',
     navPrivacy: 'Privacy',
     previewHint: 'Try Neon Warp Portals, Combo Chains & all 5 Regional Heroes below! Move A/D, Jump W/Space, Drop S, Smash J/Click, Dash-Parry Shift & Ultimate U!',
-    whatsNewTitle: 'New in v0.24 — Team Crush Combos, Mutator Drafts & Instant Replays',
-    whatsNewSub: 'Coordinate teammate smashes for explosive TEAM CRUSH! bonus hits, draft Stage Mutator cards between series rounds, replay your Slow-Mo Final K.O. anytime from the podium, and enjoy cached 120Hz GPU backdrops.',
+    whatsNewTitle: 'New in v0.25 — Full 3D PBR Metal Engine (SceneKit)',
+    whatsNewSub: 'Rebuilt in true 3D from the classic side-brawler perspective! Articulated 3D Arabian warriors, beveled PBR platforms with real-time shadows, 3D Elemental Weapons, 3D World Toys & dynamic 3D perspective camera.',
     ultimatesTitle: '5 Regional Hero Ultimates',
     ultimatesSub: 'Fill your Rage bar by dealing and tanking hits, then unleash your region’s signature superpower with the glowing ULT button (or L2 on controllers).',
     elementsTitle: '5 Elemental Premium Weapons',
@@ -41,7 +41,7 @@ export const COPY = {
   ar: {
     badge: `جديد • الإصدار ${APP_VERSION} للآيفون والآيباد والماك`,
     heroTitle: 'هامر برول',
-    heroSub: '٢٢ بطل عربي بسلاسة 120Hz! ضربات ثنائية للفريق (سحق الفريق!)، اختيار تعديلات الجولة بين الجولات، إعادة عرض الضربة القاضية البطيئة، وفورة الغضب الأخيرة 1.5x!',
+    heroSub: 'الآن برسومات 3D حقيقية بتقنية PBR Metal! ٢٢ بطل عربي ثلاثي الأبعاد بالأزياء والعمامات والشماغ ومطارق 3D مخصصة، ظلال حقيقية، أسلحة عنصرية 3D، وسلاسة 120Hz!',
     ctaPrimary: 'العب النسخة التجريبية',
     ctaSecondary: 'اكتشف الضربات الخارقة',
     navArena: 'العب الآن',
@@ -52,8 +52,8 @@ export const COPY = {
     navSupport: 'الدعم',
     navPrivacy: 'الخصوصية',
     previewHint: 'جرّب بوابات الانتقال في نيون وسلسلة الكومبو وأبطال المناطق الـ ٥ تحت! حركة A/D، قفز W/Space، نزول S، ضرب J، صد Shift، ضربة خارقة U!',
-    whatsNewTitle: 'جديد الإصدار 0.24 — سحق الفريق، بطاقات التعديل وإعادة الضربة القاضية',
-    whatsNewSub: 'نسّق ضربتك مع زميلك لتفعيل سحق الفريق بضرر إضافي وغضب +15، اختر بطاقة تعديل بين جولات السلسلة، وأعد مشاهدة لحظة الحسم بالعرض البطيء في أي وقت!',
+    whatsNewTitle: 'جديد الإصدار 0.25 — محرك 3D حقيقي بتقنية SceneKit PBR Metal',
+    whatsNewSub: 'تحويل كامل لعالم اللعب إلى 3D حقيقي مع الحفاظ على نفس زاوية الكاميرا الكلاسيكية! مقاتلون ثلاثيو الأبعاد بأزياء عربية ومطارق 3D، منصات مجسمة بظلال حقيقية، وتأثيرات قتال ثلاثية الأبعاد!',
     ultimatesTitle: '٥ ضربات خارقة حسب المنطقة',
     ultimatesSub: 'عبّي عدّاد الغضب بالضرب والتحمّل، وبعدها يظهر زر الضربة الخارقة المتوهج لإطلاق قوة منطقتك الخاصة!',
     elementsTitle: '٥ أسلحة عنصرية أسطورية',
@@ -262,40 +262,40 @@ export const REGIONAL_ULTIMATES = [
 
 export const V020_HIGHLIGHTS = [
   {
-    icon: '🤝',
-    title: 'Team Combo Specials (TEAM CRUSH!)',
-    desc: 'Two teammates smashing the same rival within 1.35s unleash +1 bonus damage, 1.35× knockback & +15 Rage for both!',
-    color: '#FFD166',
-  },
-  {
-    icon: '🎲',
-    title: 'Between-Round Mutator Drafts',
-    desc: 'Pick from 3 randomized Stage Mutator cards between series rounds: Moon Gravity, Turbo Rage, Elemental Storm, Ring-Out & more!',
-    color: '#A78BFA',
-  },
-  {
-    icon: '🎬',
-    title: 'On-Demand Slow-Mo K.O. Replay',
-    desc: 'Re-watch the match-winning slow-motion Final K.O. Replay straight from the Champions Podium before rematching.',
-    color: '#FF4D6D',
-  },
-  {
-    icon: '⚡',
-    title: '120Hz ProMotion & Cached Backdrops',
-    desc: 'Texture-baked map backdrops + GPU-batched SpriteKit particle sprites deliver silky 120Hz brawls on iPhone, iPad & Mac.',
+    icon: '🧊',
+    title: 'True 3D PBR Metal Engine',
+    desc: 'Every arena rebuilt in SceneKit 3D with beveled PBR blocks, Sobel normal maps, real-time soft shadows & multi-depth 3D scenery!',
     color: '#00F5FF',
   },
   {
-    icon: '🔥',
-    title: 'Last-Stand 1.5× Rage Surge',
-    desc: 'Down to 2 HP? Rage builds 50% faster on hits dealt, taken & Perfect Parries for dramatic comeback Regional Ultimates!',
+    icon: '🛡️',
+    title: '22 Articulated 3D Arabian Heroes',
+    desc: 'Sculpted 3D warriors with checkered Shimagh & Agal, Sudanese Imma, Tarboosh, Keffiyeh, flowing cloaks & custom 3D Signature Hammers.',
+    color: '#FFD166',
+  },
+  {
+    icon: '⚔️',
+    title: '3D Elemental Weapons & World Toys',
+    desc: 'Wield glowing 3D Fire Axes, Lightning Scimitars & Void Warhammers across spinning 3D Warp Portals, Mushrooms & Hydro Jets!',
     color: '#FF4D29',
   },
   {
-    icon: '🌀',
-    title: '5 Map World Toys & Wave Siege',
-    desc: 'Neon Warp Portals, Sahara Crumble Bridges, Canopy Bounce Mushrooms, Atlantis Hydro Jets & Metro Rail Switches with Smart Bot AI!',
+    icon: '🎥',
+    title: 'Dynamic 3D Side-View Camera',
+    desc: 'Same classic smash-brawler perspective with 38° 3D depth parallax, HDR bloom, 1v1 Final Duel framing & 3D Champion spotlight zoom!',
+    color: '#A78BFA',
+  },
+  {
+    icon: '🤝',
+    title: 'Team Crush Combos & Mutators',
+    desc: 'Chain teammate smashes for +1 DMG TEAM CRUSH! blasts and draft Stage Mutators between series rounds.',
     color: '#34D399',
+  },
+  {
+    icon: '🎬',
+    title: '120Hz ProMotion & Slow-Mo Replays',
+    desc: 'Silky 120Hz Metal rendering with 4× MSAA antialiasing and on-demand Slow-Mo Final K.O. Replays right from the Podium.',
+    color: '#FF4D6D',
   },
 ];
 

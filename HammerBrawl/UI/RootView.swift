@@ -40,7 +40,7 @@ private struct GameArenaContainerView: View {
 
     var body: some View {
         ZStack {
-            ArenaSpriteView(session: session)
+            Arena3DView(session: session)
                 .ignoresSafeArea()
 
             GameHUDView(session: session)

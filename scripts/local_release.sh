@@ -32,12 +32,11 @@ echo "Verified archive version:"
   -c "Print :ApplicationProperties:CFBundleVersion" \
   "$ARCHIVE_PATH/Info.plist"
 
-echo "=== [3/3] App Store Connect Upload ==="
-if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_KEY_PATH:-}" ] && [ -f "${ASC_KEY_PATH:-}" ]; then
-  EXPORT_DIR="$ROOT/build/export_v${SHORT_VER}_b${BUILD_NUM}"
-  EXPORT_PLIST="$ROOT/build/ExportOptions.plist"
-  mkdir -p "$EXPORT_DIR"
-  cat > "$EXPORT_PLIST" <<PLIST
+echo "=== [3/3] Uploading to App Store Connect (Zero GitHub Actions Credits!) ==="
+EXPORT_DIR="$ROOT/build/export_v${SHORT_VER}_b${BUILD_NUM}"
+EXPORT_PLIST="$ROOT/build/ExportOptions.plist"
+mkdir -p "$EXPORT_DIR"
+cat > "$EXPORT_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -50,9 +49,13 @@ if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_KEY_PA
   <string>automatic</string>
   <key>teamID</key>
   <string>W95S79WDG5</string>
+  <key>uploadSymbols</key>
+  <true/>
 </dict>
 </plist>
 PLIST
+
+if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_KEY_PATH:-}" ] && [ -f "${ASC_KEY_PATH:-}" ]; then
   xcodebuild -exportArchive \
     -archivePath "$ARCHIVE_PATH" \
     -exportPath "$EXPORT_DIR" \
@@ -61,8 +64,12 @@ PLIST
     -authenticationKeyPath "$ASC_KEY_PATH" \
     -authenticationKeyID "$ASC_KEY_ID" \
     -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-  echo "Uploaded Hammer Brawl v${SHORT_VER} (Build ${BUILD_NUM}) to App Store Connect!"
 else
-  echo "Archive ready at: $ARCHIVE_PATH"
-  echo "To auto-upload from CLI with zero GitHub Actions minutes, export ASC_KEY_ID, ASC_ISSUER_ID, and ASC_KEY_PATH (your App Store Connect .p8 key) and re-run this script — or distribute from Xcode Organizer."
+  xcodebuild -exportArchive \
+    -archivePath "$ARCHIVE_PATH" \
+    -exportPath "$EXPORT_DIR" \
+    -exportOptionsPlist "$EXPORT_PLIST" \
+    -allowProvisioningUpdates
 fi
+rm -rf "$EXPORT_DIR"
+echo "Uploaded Hammer Brawl v${SHORT_VER} (Build ${BUILD_NUM}) to App Store Connect!"
