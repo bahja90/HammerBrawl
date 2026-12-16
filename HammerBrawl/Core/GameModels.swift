@@ -1534,6 +1534,86 @@ public enum CombatEventKind: String, Sendable, Codable, Equatable {
     case ringOutKO
     case waveCleared
     case teammateRevived
+    case teamCrush
+}
+
+/// Between-round Stage Mutator Draft cards offered in multi-round series (First to 3 / First to 5).
+public enum RoundMutator: String, CaseIterable, Sendable, Codable, Equatable, Identifiable {
+    case moonGravity
+    case turboRage
+    case elementalStorm
+    case ringOutBlast
+    case titanArmor
+    case suddenOneHit
+
+    public var id: String { rawValue }
+
+    public var emoji: String {
+        switch self {
+        case .moonGravity: return "🌙"
+        case .turboRage: return "⚡"
+        case .elementalStorm: return "🔥"
+        case .ringOutBlast: return "💥"
+        case .titanArmor: return "🛡️"
+        case .suddenOneHit: return "☠️"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .moonGravity: return "Moon Gravity"
+        case .turboRage: return "Turbo Rage"
+        case .elementalStorm: return "Elemental Storm"
+        case .ringOutBlast: return "Ring-Out Blast"
+        case .titanArmor: return "Titan 15 HP"
+        case .suddenOneHit: return "Sudden 1-Hit"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .moonGravity: return "0.52× floaty aerial combat"
+        case .turboRage: return "Ultra-fast Regional Ultimates"
+        case .elementalStorm: return "Chaos elemental weapon drops"
+        case .ringOutBlast: return "Smash-style blast-zone K.O.s"
+        case .titanArmor: return "Heavyweight 15-HP brawl"
+        case .suddenOneHit: return "One clean smash ends it!"
+        }
+    }
+
+    public var accentHex: String {
+        switch self {
+        case .moonGravity: return "#38BDF8"
+        case .turboRage: return "#FFD166"
+        case .elementalStorm: return "#FF4D29"
+        case .ringOutBlast: return "#F43F5E"
+        case .titanArmor: return "#10B981"
+        case .suddenOneHit: return "#A855F7"
+        }
+    }
+
+    public func apply(to base: CustomRoomRules) -> CustomRoomRules {
+        var r = base
+        switch self {
+        case .moonGravity:
+            r.gravityMultiplier = 0.52
+        case .turboRage:
+            r.ultimatesFastCharge = true
+        case .elementalStorm:
+            r.elementalRate = .chaos
+        case .ringOutBlast:
+            r.ringOutEnabled = true
+        case .titanArmor:
+            r.hpPreset = .titan15
+        case .suddenOneHit:
+            r.hpPreset = .oneHit1
+        }
+        return r
+    }
+
+    public static func randomDraft(count: Int = 3) -> [RoundMutator] {
+        Array(allCases.shuffled().prefix(max(1, min(count, allCases.count))))
+    }
 }
 
 public struct CombatEvent: Sendable, Codable, Equatable {
@@ -1595,6 +1675,8 @@ public struct GameSnapshot: Sendable, Codable, Equatable {
     public var dailyChallengeTitle: String?
     public var podium: [PodiumEntry]
     public var awards: [MatchAward]
+    public var activeMutator: RoundMutator?
+    public var mutatorDraftChoices: [RoundMutator]
     public var fighters: [FighterState]
     public var movingPlatforms: [MovingPlatformState]
     public var barricades: [BarricadeState]
@@ -1636,6 +1718,8 @@ public struct GameSnapshot: Sendable, Codable, Equatable {
         dailyChallengeTitle: String? = nil,
         podium: [PodiumEntry] = [],
         awards: [MatchAward] = [],
+        activeMutator: RoundMutator? = nil,
+        mutatorDraftChoices: [RoundMutator] = [],
         fighters: [FighterState],
         movingPlatforms: [MovingPlatformState] = [],
         barricades: [BarricadeState] = [],
@@ -1669,6 +1753,8 @@ public struct GameSnapshot: Sendable, Codable, Equatable {
         self.dailyChallengeTitle = dailyChallengeTitle
         self.podium = podium
         self.awards = awards
+        self.activeMutator = activeMutator
+        self.mutatorDraftChoices = mutatorDraftChoices
         self.fighters = fighters
         self.movingPlatforms = movingPlatforms
         self.barricades = barricades

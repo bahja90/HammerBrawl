@@ -4,10 +4,24 @@
 # Swift / Xcode
 .build/
 .swiftpm/
+.derived_mac/
 DerivedData/
+build/
 *.xcuserstate
 *.xcscmblueprint
 xcuserdata/
+*.ipa
+*.dSYM.zip
+*.mobileprovision
+
+# Fastlane & Secrets (NEVER commit signing keys!)
+*.p8
+*.p12
+*.cer
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots
+fastlane/test_output
 
 # Node / Website
 website/node_modules/

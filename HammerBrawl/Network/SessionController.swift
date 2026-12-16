@@ -61,6 +61,7 @@ public final class SessionController: ObservableObject {
     @Published public var activeKOCutIn: KOCutInItem?
     @Published public var spectateTargetId: String? = nil
     @Published public var isPlayingKillcam: Bool = false
+    @Published public var hasReplayAvailable: Bool = false
     @Published public var activeTournament: TournamentBracketState? = nil
 
     public var onSnapshotUpdated: ((GameSnapshot) -> Void)?
@@ -284,10 +285,24 @@ public final class SessionController: ObservableObject {
         }
     }
 
+    /// Re-plays the captured slow-mo Final K.O. Replay on demand from the Victory Podium!
+    public func replayFinalKillcam() {
+        startFinalKillcamIfAvailable()
+    }
+
+    /// Selects or clears a between-round Stage Mutator Draft card in multi-round series.
+    public func selectRoundMutator(_ mutator: RoundMutator?) {
+        guard isHost else { return }
+        let next = (engine.activeMutator == mutator) ? nil : mutator
+        engine.selectRoundMutator(next)
+        broadcastReliableSnapshot()
+    }
+
     private func startFinalKillcamIfAvailable() {
         skipKillcam()
         guard isHost, snapshot.gameMode != .trainingDojo else { return }
         let frames = engine.killcamFrames
+        hasReplayAvailable = frames.count >= 18
         guard frames.count >= 18 else { return }
         // Take the final ~2.0s (up to 56 frames at 30Hz) and play at ~16fps (~0.52x cinematic slow-mo!)
         killcamPlaybackFrames = Array(frames.suffix(56))
@@ -730,6 +745,7 @@ public final class SessionController: ObservableObject {
         }
         errorMessage = nil
         killFeed.removeAll()
+        hasReplayAvailable = false
         resetLocalInput()
         lastAppliedSnapshotTick = 0
         lastObservedRoundNumber = engine.roundNumber
@@ -764,6 +780,7 @@ public final class SessionController: ObservableObject {
             return
         }
         killFeed.removeAll()
+        hasReplayAvailable = false
         resetLocalInput()
         lastObservedRoundNumber = engine.roundNumber
         if transportMode == .onlineGameCenter {
@@ -1196,6 +1213,13 @@ public final class SessionController: ObservableObject {
             if let text = event.detail {
                 showCallout(text)
                 appendKillFeed(id: event.id, text: text, accentHex: "#34D399")
+            }
+        case .teamCrush:
+            SoundManager.shared.play(.clash, haptic: true, pan: pan)
+            SoundManager.shared.play(.crowdCheer, haptic: false, pan: pan)
+            if let text = event.detail {
+                showCallout(text)
+                appendKillFeed(id: event.id, text: text, accentHex: "#FFD166")
             }
         case .wallSlam:
             SoundManager.shared.play(.wallSlam, haptic: involvesLocal, pan: pan)

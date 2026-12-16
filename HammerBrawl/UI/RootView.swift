@@ -99,7 +99,9 @@ private struct ArenaSpriteView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> SKView {
         let view = SKView(frame: .zero)
-        view.preferredFramesPerSecond = 60
+        // Unlock 120Hz ProMotion on Pro iPhones/iPads & Apple Silicon Macs while clamping >= 60fps
+        let maxFPS = max(60, min(120, UIScreen.main.maximumFramesPerSecond))
+        view.preferredFramesPerSecond = maxFPS
         view.ignoresSiblingOrder = false
         view.backgroundColor = UIColor(hex: "#0D1018")
 

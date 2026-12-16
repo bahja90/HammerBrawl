@@ -879,4 +879,140 @@ final class GameEngineTests: XCTestCase {
         XCTAssertEqual(merged.highestWave, 6)
         XCTAssertEqual(OutfitColorVariant.desertGold.requiredTier, .gold)
     }
+
+    func testLastStandRageSurgeAwards150PercentRageAndKOTaunt() {
+        let engine = GameEngine(map: .neonCybergrid)
+        engine.setRules(CustomRoomRules(hpPreset: .standard10, hazardsEnabled: false))
+        _ = engine.addPlayer(id: "p1", name: "Underdog", isHost: true, style: .saudi)
+        _ = engine.addPlayer(id: "p2", name: "Rival", isHost: false, style: .egyptian)
+        XCTAssertTrue(engine.startMatch(skipCountdown: true))
+
+        // Put p1 in Last-Stand state (hp == 2) and p2 at hp == 1 (one hit from K.O.)
+        engine.debugSetHP(id: "p1", hp: 2)
+        engine.debugSetHP(id: "p2", hp: 1)
+        engine.debugSetPosition(id: "p1", x: 960, y: 120)
+        engine.debugSetPosition(id: "p2", x: 1012, y: 120)
+
+        engine.submitInput(PlayerInput(moveX: 1, swingPressed: true, sequence: 1), for: "p1")
+        engine.step()
+        engine.submitInput(PlayerInput(moveX: 1, swingPressed: false, sequence: 2), for: "p1")
+
+        for _ in 0..<18 {
+            engine.submitInput(PlayerInput(), for: "p2")
+            engine.step()
+            if engine.phase == .roundOver { break }
+        }
+        let p1 = engine.currentFighters.first(where: { $0.id == "p1" })!
+        // Last-Stand Rage Surge: 20 * 1.5 = 30.0 Rage gained from one hit!
+        XCTAssertGreaterThanOrEqual(p1.rage, 30.0, "Last-Stand fighter (HP <= 2) must gain 1.5x Rage (30+) on hit")
+        XCTAssertEqual(p1.activeEmote, FighterStyle.saudi.koQuip, "Scoring a K.O. must display fighter's cultural K.O. taunt")
+    }
+
+    func testSmartBotTriggersMetroRailSwitchWhenNearby() {
+        let engine = GameEngine(map: .skylineMetro)
+        engine.setRules(CustomRoomRules(hpPreset: .standard10, botDifficulty: .pro, hazardsEnabled: false))
+        _ = engine.addPlayer(id: "p1", name: "Target", isHost: true, style: .moroccan)
+        let bot = try! engine.addBot(preferredStyle: .sudanese).get()
+        XCTAssertTrue(engine.startMatch(skipCountdown: true))
+
+        let railSwitch = engine.worldToys.first(where: { $0.kind == .metroRailSwitch })!
+        engine.debugSetPosition(id: bot.id, x: railSwitch.rect.midX - 42, y: railSwitch.rect.midY)
+        engine.debugSetPosition(id: "p1", x: railSwitch.rect.midX + 160, y: railSwitch.rect.midY)
+
+        var triggered = false
+        for _ in 0..<25 {
+            engine.submitInput(PlayerInput(), for: "p1")
+            engine.step()
+            let snap = engine.consumeSnapshot()
+            if snap.events.contains(where: { $0.kind == .worldToyTrigger && $0.detail == "switch" }) {
+                triggered = true
+                break
+            }
+        }
+        XCTAssertTrue(triggered, "Smart bot near Skyline Metro Rail Switch with an opponent nearby must strike it")
+    }
+
+    func testTeamComboSpecialTeamCrushDealsBonusDamageAndRage() {
+        let engine = GameEngine(map: .neonCybergrid)
+        engine.setTeamMode(.twoTeams)
+        engine.setRules(CustomRoomRules(hpPreset: .standard10, hazardsEnabled: false))
+        _ = engine.addPlayer(id: "a1", name: "Ally1", isHost: true, style: .saudi)
+        _ = engine.addPlayer(id: "a2", name: "Ally2", isHost: false, style: .sudanese)
+        _ = engine.addPlayer(id: "e1", name: "Enemy", isHost: false, style: .egyptian)
+        // Put a1 and a2 on Team 0, e1 on Team 1
+        while engine.currentFighters.first(where: { $0.id == "a1" })?.teamId != 0 { engine.cycleFighterTeam(fighterId: "a1") }
+        while engine.currentFighters.first(where: { $0.id == "a2" })?.teamId != 0 { engine.cycleFighterTeam(fighterId: "a2") }
+        while engine.currentFighters.first(where: { $0.id == "e1" })?.teamId != 1 { engine.cycleFighterTeam(fighterId: "e1") }
+        XCTAssertTrue(engine.startMatch(skipCountdown: true))
+
+        // First Ally1 hits Enemy
+        engine.debugSetPosition(id: "a1", x: 960, y: 120)
+        engine.debugSetPosition(id: "e1", x: 1008, y: 120)
+        engine.debugSetPosition(id: "a2", x: 1056, y: 120)
+        engine.submitInput(PlayerInput(moveX: 1, swingPressed: true, sequence: 1), for: "a1")
+        engine.step()
+        engine.submitInput(PlayerInput(moveX: 1, swingPressed: false, sequence: 2), for: "a1")
+        for _ in 0..<44 {
+            engine.submitInput(PlayerInput(), for: "a2")
+            engine.submitInput(PlayerInput(), for: "e1")
+            engine.step()
+        }
+        let hpAfterFirstHit = engine.currentFighters.first(where: { $0.id == "e1" })!.hp
+        XCTAssertEqual(hpAfterFirstHit, 9, "First normal hit should deal 1 damage")
+
+        // Within 1.35s (after 0.48s hit-invulnerability clears), Ally2 smashes Enemy -> TEAM CRUSH (+1 bonus damage = 2 total)!
+        engine.debugSetPosition(id: "a2", x: 960, y: 120)
+        engine.debugSetPosition(id: "e1", x: 1008, y: 120)
+        engine.submitInput(PlayerInput(moveX: 0, swingPressed: true, aimAngle: 0, sequence: 10), for: "a2")
+        engine.step()
+        engine.submitInput(PlayerInput(moveX: 0, swingPressed: false, aimAngle: 0, sequence: 11), for: "a2")
+
+        var sawTeamCrush = false
+        for _ in 0..<24 {
+            engine.submitInput(PlayerInput(), for: "a1")
+            engine.submitInput(PlayerInput(), for: "e1")
+            engine.step()
+            let snap = engine.consumeSnapshot()
+            if snap.events.contains(where: { $0.kind == .teamCrush }) {
+                sawTeamCrush = true
+                break
+            }
+        }
+        XCTAssertTrue(sawTeamCrush, "Two teammates hitting the same rival within 0.85s must trigger TEAM CRUSH!")
+        XCTAssertEqual(engine.currentFighters.first(where: { $0.id == "e1" })?.hp, 7, "TEAM CRUSH must deal 1 normal + 1 bonus = 2 damage")
+    }
+
+    func testBetweenRoundStageMutatorDraftOffersCardsAndAppliesRules() {
+        let engine = GameEngine(map: .saharaCitadel)
+        engine.setSeriesMode(.firstTo3)
+        engine.setRules(CustomRoomRules(hpPreset: .oneHit1, hazardsEnabled: false))
+        _ = engine.addPlayer(id: "p1", name: "Hero", isHost: true, style: .saudi)
+        _ = engine.addPlayer(id: "p2", name: "Rival", isHost: false, style: .moroccan)
+        XCTAssertTrue(engine.startMatch(skipCountdown: true))
+
+        // Finish Round 1
+        engine.debugSetPosition(id: "p1", x: 960, y: 120)
+        engine.debugSetPosition(id: "p2", x: 1006, y: 120)
+        engine.submitInput(PlayerInput(moveX: 1, swingPressed: true, sequence: 1), for: "p1")
+        engine.step()
+        engine.submitInput(PlayerInput(moveX: 1, swingPressed: false, sequence: 2), for: "p1")
+        for _ in 0..<20 {
+            engine.submitInput(PlayerInput(), for: "p2")
+            engine.step()
+            if engine.phase == .roundOver { break }
+        }
+
+        XCTAssertEqual(engine.phase, .roundOver)
+        XCTAssertEqual(engine.mutatorDraftChoices.count, 3, "Multi-round series must offer 3 Stage Mutator Draft cards between rounds")
+
+        // Pick Moon Gravity mutator -> updates rules cleanly
+        engine.selectRoundMutator(.moonGravity)
+        XCTAssertEqual(engine.activeMutator, .moonGravity)
+        XCTAssertLessThan(engine.rules.gravityMultiplier, 0.6)
+
+        // Start Round 2 -> preserves selected mutator for Round 2 & clears draft choices
+        XCTAssertTrue(engine.startMatch(skipCountdown: true))
+        XCTAssertEqual(engine.activeMutator, .moonGravity)
+        XCTAssertTrue(engine.mutatorDraftChoices.isEmpty)
+    }
 }

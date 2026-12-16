@@ -136,6 +136,8 @@ export default function App() {
               </button>
 
               <select
+                id="language-select"
+                name="language"
                 className="lang-select"
                 aria-label="Language"
                 value={lang}

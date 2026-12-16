@@ -27,6 +27,9 @@
 		A10000180000000000000001 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000190000000000000001 /* Localization.swift */; };
 		A10000190000000000000001 /* PlayerStatsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000200000000000000001 /* PlayerStatsManager.swift */; };
 		A10000200000000000000001 /* GameControllerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000210000000000000001 /* GameControllerBridge.swift */; };
+		A10000220000000000000001 /* ArenaNavGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000220000000000000001 /* ArenaNavGraph.swift */; };
+		A10000230000000000000001 /* FighterVisualNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000230000000000000001 /* FighterVisualNode.swift */; };
+		A10000240000000000000001 /* LobbySheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000240000000000000001 /* LobbySheets.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -53,6 +56,9 @@
 		A20000190000000000000001 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
 		A20000200000000000000001 /* PlayerStatsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerStatsManager.swift; sourceTree = "<group>"; };
 		A20000210000000000000001 /* GameControllerBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControllerBridge.swift; sourceTree = "<group>"; };
+		A20000220000000000000001 /* ArenaNavGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArenaNavGraph.swift; sourceTree = "<group>"; };
+		A20000230000000000000001 /* FighterVisualNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FighterVisualNode.swift; sourceTree = "<group>"; };
+		A20000240000000000000001 /* LobbySheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LobbySheets.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -104,6 +110,7 @@
 				A20000020000000000000001 /* ArenaMap.swift */,
 				A20000030000000000000001 /* GameModels.swift */,
 				A20000040000000000000001 /* GameEngine.swift */,
+				A20000220000000000000001 /* ArenaNavGraph.swift */,
 				A20000190000000000000001 /* Localization.swift */,
 				A20000200000000000000001 /* PlayerStatsManager.swift */,
 			);
@@ -132,6 +139,7 @@
 			isa = PBXGroup;
 			children = (
 				A20000080000000000000001 /* ArenaScene.swift */,
+				A20000230000000000000001 /* FighterVisualNode.swift */,
 				A20000210000000000000001 /* GameControllerBridge.swift */,
 				A20000170000000000000001 /* MapMaterialTextures.swift */,
 				A20000150000000000000001 /* HardwareInputController.swift */,
@@ -145,6 +153,7 @@
 				A20000090000000000000001 /* TouchControlsView.swift */,
 				A20000100000000000000001 /* GameHUDView.swift */,
 				A20000110000000000000001 /* LobbyView.swift */,
+				A20000240000000000000001 /* LobbySheets.swift */,
 				A20000120000000000000001 /* RootView.swift */,
 				A20000130000000000000001 /* HammerBrawlApp.swift */,
 			);
@@ -240,6 +249,9 @@
 				A10000130000000000000001 /* HammerBrawlApp.swift in Sources */,
 				A10000140000000000000001 /* HardwareInputController.swift in Sources */,
 				A10000160000000000000001 /* MapMaterialTextures.swift in Sources */,
+				A10000220000000000000001 /* ArenaNavGraph.swift in Sources */,
+				A10000230000000000000001 /* FighterVisualNode.swift in Sources */,
+				A10000240000000000000001 /* LobbySheets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -295,7 +307,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = HammerBrawl/HammerBrawl.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 24;
 				DEVELOPMENT_TEAM = W95S79WDG5;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = HammerBrawl/Info.plist;
@@ -303,7 +315,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.22;
+				MARKETING_VERSION = 0.24;
 				PRODUCT_BUNDLE_IDENTIFIER = com.hammerbrawl.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -317,7 +329,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = HammerBrawl/HammerBrawl.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 24;
 				DEVELOPMENT_TEAM = W95S79WDG5;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = HammerBrawl/Info.plist;
@@ -325,7 +337,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.22;
+				MARKETING_VERSION = 0.24;
 				PRODUCT_BUNDLE_IDENTIFIER = com.hammerbrawl.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

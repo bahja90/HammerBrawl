@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.22';
+export const APP_VERSION = '0.24';
 
 export const LANGUAGES = [
   { id: 'en', flag: '🇬🇧', label: 'English', rtl: false },
@@ -14,7 +14,7 @@ export const COPY = {
   en: {
     badge: `LIVE • VERSION ${APP_VERSION} FOR IPHONE, IPAD & MAC`,
     heroTitle: 'HAMMER BRAWL',
-    heroSub: '22 Arabian Heroes. Interactive Map World Toys (Warp Portals, Crumbling Bridges, Bounce Mushrooms, Hydro Jets), Co-Op Wave Survival, Hit Combos, Ring-Out Chaos, Daily Quests, Arena Titles & Free iCloud Sync!',
+    heroSub: '22 Arabian Heroes at 120Hz ProMotion! Team Combo Specials (TEAM CRUSH!), Between-Round Stage Mutator Drafts, On-Demand Slow-Mo K.O. Replays, Last-Stand 1.5x Rage Surge, Map World Toys & Co-Op Wave Survival.',
     ctaPrimary: 'Play Browser Mini-Brawl',
     ctaSecondary: 'Explore 5 Ultimates',
     navArena: 'Play Now',
@@ -25,8 +25,8 @@ export const COPY = {
     navSupport: 'Support',
     navPrivacy: 'Privacy',
     previewHint: 'Try Neon Warp Portals, Combo Chains & all 5 Regional Heroes below! Move A/D, Jump W/Space, Drop S, Smash J/Click, Dash-Parry Shift & Ultimate U!',
-    whatsNewTitle: 'New in v0.22 — World Toys, Wave Survival & iCloud Sync',
-    whatsNewSub: 'Every realm now features bespoke physical world toys, Co-Op Wave Survival with revives, Live Combo Counters, Ring-Out Chaos, Rotating Quests, Arena Titles, Stadium Crowd Audio & free iCloud Sync.',
+    whatsNewTitle: 'New in v0.24 — Team Crush Combos, Mutator Drafts & Instant Replays',
+    whatsNewSub: 'Coordinate teammate smashes for explosive TEAM CRUSH! bonus hits, draft Stage Mutator cards between series rounds, replay your Slow-Mo Final K.O. anytime from the podium, and enjoy cached 120Hz GPU backdrops.',
     ultimatesTitle: '5 Regional Hero Ultimates',
     ultimatesSub: 'Fill your Rage bar by dealing and tanking hits, then unleash your region’s signature superpower with the glowing ULT button (or L2 on controllers).',
     elementsTitle: '5 Elemental Premium Weapons',
@@ -41,7 +41,7 @@ export const COPY = {
   ar: {
     badge: `جديد • الإصدار ${APP_VERSION} للآيفون والآيباد والماك`,
     heroTitle: 'هامر برول',
-    heroSub: '٢٢ بطل عربي، تفاعلات فريدة لكل عالم (بوابات انتقال، جسور منهارة، فطر قافز، تيارات مائية)، طور البقاء الجماعي بالموجات، عدّاد كومبو، مهمات يومية، ألقاب ساحة، ومزامنة iCloud مجانية!',
+    heroSub: '٢٢ بطل عربي بسلاسة 120Hz! ضربات ثنائية للفريق (سحق الفريق!)، اختيار تعديلات الجولة بين الجولات، إعادة عرض الضربة القاضية البطيئة، وفورة الغضب الأخيرة 1.5x!',
     ctaPrimary: 'العب النسخة التجريبية',
     ctaSecondary: 'اكتشف الضربات الخارقة',
     navArena: 'العب الآن',
@@ -52,8 +52,8 @@ export const COPY = {
     navSupport: 'الدعم',
     navPrivacy: 'الخصوصية',
     previewHint: 'جرّب بوابات الانتقال في نيون وسلسلة الكومبو وأبطال المناطق الـ ٥ تحت! حركة A/D، قفز W/Space، نزول S، ضرب J، صد Shift، ضربة خارقة U!',
-    whatsNewTitle: 'جديد الإصدار 0.22 — تفاعلات العوالم، موجات البقاء ومزامنة iCloud',
-    whatsNewSub: 'أدوات تفاعلية خاصة بكل عالم، طور بقاء جماعي مع إنعاش الأصحاب، عدّاد كومبو وإخراج من الحلبة، مهمات يومية وألقاب، وصوت جمهور حي!',
+    whatsNewTitle: 'جديد الإصدار 0.24 — سحق الفريق، بطاقات التعديل وإعادة الضربة القاضية',
+    whatsNewSub: 'نسّق ضربتك مع زميلك لتفعيل سحق الفريق بضرر إضافي وغضب +15، اختر بطاقة تعديل بين جولات السلسلة، وأعد مشاهدة لحظة الحسم بالعرض البطيء في أي وقت!',
     ultimatesTitle: '٥ ضربات خارقة حسب المنطقة',
     ultimatesSub: 'عبّي عدّاد الغضب بالضرب والتحمّل، وبعدها يظهر زر الضربة الخارقة المتوهج لإطلاق قوة منطقتك الخاصة!',
     elementsTitle: '٥ أسلحة عنصرية أسطورية',
@@ -262,40 +262,40 @@ export const REGIONAL_ULTIMATES = [
 
 export const V020_HIGHLIGHTS = [
   {
-    icon: '🌀',
-    title: '5 Map-Specific World Toys',
-    desc: 'Neon Warp Portals, Sahara Crumbling Bridges, Canopy Bounce Mushrooms, Atlantis Hydro Jets & Metro Power Switches!',
-    color: '#00F5FF',
-  },
-  {
-    icon: '🌊',
-    title: 'Co-Op Wave Survival + Revives',
-    desc: 'Battle endless escalating waves with a Boss Siege every 3rd wave and stand near downed teammates to revive them.',
-    color: '#34D399',
-  },
-  {
-    icon: '🔥',
-    title: 'Live Combos & Ring-Out Chaos',
-    desc: 'Chain hits for 3x/5x UNSTOPPABLE combo Rage bonuses, or switch on the Smash-style Ring-Out blast-zone preset!',
-    color: '#FF4D29',
-  },
-  {
-    icon: '📋',
-    title: 'Daily Quests & Equippable Titles',
-    desc: 'Complete rotating quests for Mastery XP and equip earned Arena Titles like Arena Sultan, Parry Master & Falcon Legend.',
+    icon: '🤝',
+    title: 'Team Combo Specials (TEAM CRUSH!)',
+    desc: 'Two teammates smashing the same rival within 1.35s unleash +1 bonus damage, 1.35× knockback & +15 Rage for both!',
     color: '#FFD166',
   },
   {
-    icon: '🏟️',
-    title: 'Stadium Crowd Audio Layer',
-    desc: 'Dynamic crowd gasps on Perfect Parries, cheers on combos/waves, and thunderous arena roars on Ultimates & Ring-Outs!',
+    icon: '🎲',
+    title: 'Between-Round Mutator Drafts',
+    desc: 'Pick from 3 randomized Stage Mutator cards between series rounds: Moon Gravity, Turbo Rage, Elemental Storm, Ring-Out & more!',
     color: '#A78BFA',
   },
   {
-    icon: '☁️',
-    title: 'Free iCloud Sync & Outfit Variants',
-    desc: 'Auto-sync Hero Mastery, Sultan Crown unlocks & Obsidian/Desert Gold/Royal outfit variants across iPhone, iPad & Mac.',
-    color: '#38BDF8',
+    icon: '🎬',
+    title: 'On-Demand Slow-Mo K.O. Replay',
+    desc: 'Re-watch the match-winning slow-motion Final K.O. Replay straight from the Champions Podium before rematching.',
+    color: '#FF4D6D',
+  },
+  {
+    icon: '⚡',
+    title: '120Hz ProMotion & Cached Backdrops',
+    desc: 'Texture-baked map backdrops + GPU-batched SpriteKit particle sprites deliver silky 120Hz brawls on iPhone, iPad & Mac.',
+    color: '#00F5FF',
+  },
+  {
+    icon: '🔥',
+    title: 'Last-Stand 1.5× Rage Surge',
+    desc: 'Down to 2 HP? Rage builds 50% faster on hits dealt, taken & Perfect Parries for dramatic comeback Regional Ultimates!',
+    color: '#FF4D29',
+  },
+  {
+    icon: '🌀',
+    title: '5 Map World Toys & Wave Siege',
+    desc: 'Neon Warp Portals, Sahara Crumble Bridges, Canopy Bounce Mushrooms, Atlantis Hydro Jets & Metro Rail Switches with Smart Bot AI!',
+    color: '#34D399',
   },
 ];
 

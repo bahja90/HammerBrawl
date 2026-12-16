@@ -269,9 +269,20 @@ public struct GameHUDView: View {
                     Spacer()
                 }
 
-                // Live Hit Combo Counter & Wave Survival Status Badge!
+                // Live Hit Combo Counter, Active Mutator & Wave Survival Status Badge!
                 if session.snapshot.phase == .playing {
                     VStack(spacing: 6) {
+                        if let mutator = session.snapshot.activeMutator {
+                            Text("\(mutator.emoji) \(mutator.title.uppercased())")
+                                .font(.system(size: isCompactPhone ? 8.5 : 10, weight: .black, design: .rounded))
+                                .tracking(1.1)
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 3.5)
+                                .background(Color(hex: mutator.accentHex))
+                                .clipShape(Capsule())
+                                .shadow(color: Color(hex: mutator.accentHex).opacity(0.45), radius: 6)
+                        }
                         if let ws = session.snapshot.waveState, session.snapshot.gameMode == .waveSurvival {
                             HStack(spacing: 8) {
                                 Text(ws.isBossWave ? "🌊 WAVE \(ws.waveNumber) • BOSS SIEGE" : "🌊 WAVE \(ws.waveNumber)")
@@ -1098,6 +1109,47 @@ public struct GameHUDView: View {
                     }
                     .frame(maxWidth: min(620, maxWidth - 28))
 
+                    // Between-Round Custom Stage Mutator Draft (First to 3 / First to 5 series!)
+                    if session.isHost && !session.snapshot.mutatorDraftChoices.isEmpty && !isSeriesChampion {
+                        VStack(spacing: 5) {
+                            Text("🎲 NEXT ROUND MUTATOR DRAFT (OPTIONAL)")
+                                .font(.system(size: compact ? 8.5 : 9.5, weight: .black, design: .rounded))
+                                .tracking(1.2)
+                                .foregroundColor(Color(hex: "#FFD166"))
+
+                            HStack(spacing: compact ? 6 : 8) {
+                                ForEach(session.snapshot.mutatorDraftChoices) { mutator in
+                                    let selected = session.snapshot.activeMutator == mutator
+                                    let accent = Color(hex: mutator.accentHex)
+                                    Button {
+                                        session.selectRoundMutator(mutator)
+                                    } label: {
+                                        VStack(spacing: 2) {
+                                            Text("\(mutator.emoji) \(mutator.title)")
+                                                .font(.system(size: compact ? 9.5 : 11, weight: .black, design: .rounded))
+                                                .foregroundColor(selected ? .black : .white)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.75)
+                                            Text(mutator.subtitle)
+                                                .font(.system(size: compact ? 7.5 : 8.5, weight: .semibold, design: .rounded))
+                                                .foregroundColor(selected ? .black.opacity(0.8) : .white.opacity(0.72))
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.72)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, compact ? 5 : 7)
+                                        .background(selected ? accent : accent.opacity(0.16))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(accent.opacity(selected ? 1.0 : 0.6), lineWidth: selected ? 2 : 1.2))
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .frame(maxWidth: min(560, maxWidth - 28))
+                        }
+                    }
+
                     HStack(spacing: 10) {
                         if let tourney = session.activeTournament, tourney.champion == nil, let nextMatch = tourney.currentMatch {
                             Button {
@@ -1154,6 +1206,20 @@ public struct GameHUDView: View {
                             Text(loc.t(.waitingHostShort))
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                                 .foregroundColor(.white.opacity(0.75))
+                        }
+
+                        if session.hasReplayAvailable {
+                            Button {
+                                session.replayFinalKillcam()
+                            } label: {
+                                Label("Replay K.O.", systemImage: "film.fill")
+                                    .font(.system(size: compact ? 11.5 : 13, weight: .black, design: .rounded))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, compact ? 12 : 15)
+                                    .padding(.vertical, compact ? 9 : 11)
+                                    .background(Color(hex: "#FF4D6D").opacity(0.88))
+                                    .clipShape(Capsule())
+                            }
                         }
 
                         Button {

@@ -46,7 +46,11 @@ public final class GameEngine {
     public private(set) var lastPodium: [PodiumEntry] = []
     public private(set) var lastAwards: [MatchAward] = []
     public private(set) var killcamFrames: [GameSnapshot] = []
+    public private(set) var activeMutator: RoundMutator? = nil
+    public private(set) var mutatorDraftChoices: [RoundMutator] = []
 
+    private var baseRulesBeforeMutator: CustomRoomRules? = nil
+    private var recentTeamHitByVictim: [String: (attackerId: String, teamId: Int, time: Double)] = [:]
     private var eliminationCounter: Int = 0
     private var portalCooldowns: [String: Double] = [:]
     private var toyTimers: [String: Double] = [:]
@@ -324,6 +328,21 @@ public final class GameEngine {
         fighters[idx].vy = 0
     }
 
+    public func debugSetHP(id: String, hp: Int) {
+        guard let idx = fighters.firstIndex(where: { $0.id == id }) else { return }
+        fighters[idx].hp = max(1, min(fighters[idx].maxHP, hp))
+    }
+
+    /// Host selects (or clears) a Between-Round Stage Mutator card for the upcoming round in a series.
+    public func selectRoundMutator(_ mutator: RoundMutator?) {
+        if baseRulesBeforeMutator == nil {
+            baseRulesBeforeMutator = rules
+        }
+        let base = baseRulesBeforeMutator ?? rules
+        activeMutator = mutator
+        rules = mutator?.apply(to: base) ?? base
+    }
+
     public func cycleBotStyle(botId: String) {
         guard phase == .lobby || phase == .roundOver else { return }
         guard let idx = fighters.firstIndex(where: { $0.id == botId && $0.isBot }) else { return }
@@ -568,6 +587,17 @@ public final class GameEngine {
         slowMoTimer = 0
         matchElapsed = 0
         eliminationCounter = 0
+        recentTeamHitByVictim.removeAll()
+        if startingFreshSeries {
+            activeMutator = nil
+            mutatorDraftChoices = []
+            if let base = baseRulesBeforeMutator {
+                rules = base
+                baseRulesBeforeMutator = nil
+            }
+        } else {
+            mutatorDraftChoices = []
+        }
         lastPodium = []
         lastAwards = []
         killcamFrames.removeAll(keepingCapacity: true)
@@ -647,6 +677,13 @@ public final class GameEngine {
         slowMoTimer = 0
         matchElapsed = 0
         eliminationCounter = 0
+        recentTeamHitByVictim.removeAll()
+        activeMutator = nil
+        mutatorDraftChoices = []
+        if let base = baseRulesBeforeMutator {
+            rules = base
+            baseRulesBeforeMutator = nil
+        }
         lastPodium = []
         lastAwards = []
         killcamFrames.removeAll(keepingCapacity: true)
@@ -1281,6 +1318,8 @@ public final class GameEngine {
             dailyChallengeTitle: dailyChallengeTitle,
             podium: lastPodium,
             awards: lastAwards,
+            activeMutator: activeMutator,
+            mutatorDraftChoices: mutatorDraftChoices,
             fighters: fighters,
             movingPlatforms: movingPlatforms,
             barricades: barricades,
@@ -2037,14 +2076,17 @@ public final class GameEngine {
 
                 if isTargetInHammerArc(attacker: fighters[i], target: fighters[j]) {
                     runtime[attackerId]?.swingHitIds.insert(targetId)
-                    // Perfect Dash-Parry: deflects incoming smash, stuns attacker & awards +25 Rage!
+                    // Perfect Dash-Parry: deflects incoming smash, stuns attacker & awards +25 Rage (+35 in Last-Stand)!
                     if fighters[j].parryWindowTimer > 0 && fighters[i].ultimateActiveTimer <= 0 {
                         fighters[j].parryWindowTimer = 0
                         fighters[j].invulnerableTimer = max(fighters[j].invulnerableTimer, 0.45)
-                        fighters[j].rage = min(100.0, fighters[j].rage + 25.0)
+                        let parryRage: Double = (fighters[j].hp <= 2 && fighters[j].maxHP >= 4) ? 35.0 : 25.0
+                        fighters[j].rage = min(100.0, fighters[j].rage + parryRage)
                         fighters[j].parriesLanded += 1
-                        fighters[j].activeEmote = "🛡️ PARRY!"
-                        fighters[j].emoteTimer = 1.4
+                        fighters[j].activeEmote = fighters[j].isBot
+                            ? "🛡️ \(fighters[j].fighterStyle.battleCry)"
+                            : "🛡️ PARRY!"
+                        fighters[j].emoteTimer = 1.6
 
                         let deflectDir: Double = fighters[i].x < fighters[j].x ? -1.0 : 1.0
                         fighters[i].hitStunTimer = max(fighters[i].hitStunTimer, 0.55)
@@ -2099,7 +2141,43 @@ public final class GameEngine {
     ) {
         let attacker = fighters[i]
         let activeElement = attacker.goldWeaponTimer > 0 ? attacker.activeGoldWeapon : nil
-        let dmg = damageOverride ?? attacker.effectiveWeaponDamage
+        var dmg = damageOverride ?? attacker.effectiveWeaponDamage
+        var kbMultiplier = extraKnockback
+
+        // Team Combo Special ("TEAM CRUSH!"): two different teammates smashing the same rival within 1.35s!
+        if teamMode.isTeamBattle, let myTeam = attacker.teamId, allowElementalCascade {
+            let victimId = fighters[j].id
+            if let prev = recentTeamHitByVictim[victimId],
+               prev.teamId == myTeam,
+               prev.attackerId != attacker.id,
+               (matchElapsed - prev.time) <= 1.35
+            {
+                recentTeamHitByVictim.removeValue(forKey: victimId)
+                dmg += 1
+                kbMultiplier *= 1.35
+                if fighters[i].ultimateActiveTimer <= 0 {
+                    fighters[i].rage = min(100.0, fighters[i].rage + 15.0)
+                }
+                if let allyIdx = fighters.firstIndex(where: { $0.id == prev.attackerId && $0.isAlive }),
+                   fighters[allyIdx].ultimateActiveTimer <= 0
+                {
+                    fighters[allyIdx].rage = min(100.0, fighters[allyIdx].rage + 15.0)
+                }
+                fighters[i].activeEmote = "🤝 TEAM CRUSH!"
+                fighters[i].emoteTimer = 1.8
+                emit(
+                    .teamCrush,
+                    x: fighters[j].x,
+                    y: fighters[j].y + 28,
+                    actorId: attacker.id,
+                    targetId: victimId,
+                    detail: "🤝 TEAM CRUSH! +1 DMG"
+                )
+            } else {
+                recentTeamHitByVictim[victimId] = (attackerId: attacker.id, teamId: myTeam, time: matchElapsed)
+            }
+        }
+
         fighters[j].hp = max(0, fighters[j].hp - dmg)
         fighters[j].damageTaken += dmg
         fighters[j].invulnerableTimer = GameConstants.hitInvulnerability
@@ -2129,19 +2207,21 @@ public final class GameEngine {
             let tag = fighters[i].comboCount >= 5 ? "⚡ \(fighters[i].comboCount)x UNSTOPPABLE!" : "🔥 \(fighters[i].comboCount)x COMBO!"
             emit(.comboMilestone, x: fighters[j].x, y: fighters[j].y + 44, actorId: fighters[i].id, detail: tag)
         }
-        // Build Rage Meter on hits dealt & taken (unless currently firing an Ultimate!)
+        // Build Rage Meter on hits dealt & taken (1.5x Last-Stand Surge when HP <= 2 for thrilling comeback Ultimates!)
         if fighters[i].ultimateActiveTimer <= 0 {
-            fighters[i].rage = min(100.0, fighters[i].rage + 20.0)
+            let attackerSurge: Double = (fighters[i].hp <= 2 && fighters[i].maxHP >= 4) ? 1.5 : 1.0
+            fighters[i].rage = min(100.0, fighters[i].rage + 20.0 * attackerSurge)
         }
         if fighters[j].ultimateActiveTimer <= 0 {
-            fighters[j].rage = min(100.0, fighters[j].rage + 14.0)
+            let defenderSurge: Double = (fighters[j].hp > 0 && fighters[j].hp <= 2 && fighters[j].maxHP >= 4) ? 1.5 : 1.0
+            fighters[j].rage = min(100.0, fighters[j].rage + 14.0 * defenderSurge)
         }
 
         let dx = fighters[j].x - attacker.x
         let pushDir: Double = abs(dx) > 4 ? (dx > 0 ? 1 : -1) : attacker.facing
         let armorScale = targetSuperArmor ? 0.45 : 1.0
         let missingRatio = Double(fighters[j].maxHP - fighters[j].hp) / Double(max(1, fighters[j].maxHP))
-        let kbScale = (1.0 + missingRatio * 0.36) * extraKnockback * armorScale
+        let kbScale = (1.0 + missingRatio * 0.36) * kbMultiplier * armorScale
         let waveLift = (activeElement?.hasTidalWave ?? false) ? 1.18 : 1.0
         fighters[j].vx = pushDir * GameConstants.hammerKnockbackX * kbScale
         fighters[j].vy = GameConstants.hammerKnockbackY * kbScale * waveLift
@@ -2172,6 +2252,8 @@ public final class GameEngine {
                 eliminationCounter += 1
                 fighters[j].eliminationOrder = eliminationCounter
                 fighters[i].eliminations += 1
+                fighters[i].activeEmote = fighters[i].fighterStyle.koQuip
+                fighters[i].emoteTimer = 2.0
                 hitstopTimer = max(hitstopTimer, GameConstants.hitstopKO)
                 emit(
                     .eliminated,
@@ -2710,6 +2792,13 @@ public final class GameEngine {
             }
         }
         lastAwards = Array(computed.prefix(3))
+
+        // Offer a 3-Card Stage Mutator Draft between rounds of multi-round series!
+        if seriesMode != .single && seriesChampionId == nil && seriesChampionTeamId == nil && gameMode != .arcadeLadder && gameMode != .waveSurvival {
+            mutatorDraftChoices = RoundMutator.randomDraft(count: 3)
+        } else {
+            mutatorDraftChoices = []
+        }
     }
 
     // MARK: - Smart A* NavGraph Multi-Level Bot AI (Zero-Stuck Platformer Routing + Tactical Combat)
@@ -3027,10 +3116,15 @@ public final class GameEngine {
             }
         }
 
+        let nearbyMetroSwitch: WorldToyState? = worldToys.first { toy in
+            guard toy.kind == .metroRailSwitch && toy.cooldown <= 0 else { return false }
+            return hypot(toy.rect.midX - me.x, toy.rect.midY - me.y) <= me.effectiveHammerReach + 16
+        }
+
         // Weapon Swing & Charge Execution
         if me.swingPhase == .charging {
             let aim = rt.botAimOverride ?? atan2(dy, dx)
-            if rt.chargeHoldTime < rt.botChargeTarget && (dist < me.effectiveHammerReach + 42 || blockingBarricade != nil) {
+            if rt.chargeHoldTime < rt.botChargeTarget && (dist < me.effectiveHammerReach + 42 || blockingBarricade != nil || nearbyMetroSwitch != nil) {
                 input.swingPressed = true
                 input.aimAngle = aim
             } else {
@@ -3038,6 +3132,13 @@ public final class GameEngine {
                 input.aimAngle = aim
                 rt.botAimOverride = nil
             }
+        } else if let metroSwitch = nearbyMetroSwitch, dist < 340, me.swingCooldown <= 0 {
+            // Smart World-Toy Play: smash Skyline Metro's Rail Switch to shock rivals & reverse express trains!
+            let switchAim = atan2(metroSwitch.rect.midY - me.y, metroSwitch.rect.midX - me.x)
+            input.swingPressed = true
+            input.aimAngle = switchAim
+            rt.botAimOverride = switchAim
+            rt.botChargeTarget = 0.03
         } else if let bar = blockingBarricade, me.swingCooldown <= 0 {
             let barAim = atan2(bar.rect.midY - me.y, bar.rect.midX - me.x)
             input.swingPressed = true
@@ -3162,259 +3263,5 @@ private struct SeededGenerator: RandomNumberGenerator, Sendable {
         z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         return z ^ (z >> 31)
-    }
-}
-
-// MARK: - Platformer A* Navigation Graph (Multi-Level Shortest-Path Routing)
-
-private enum NavEdgeKind: Sendable {
-    case walk
-    case jump
-    case jumpPad
-    case dropThrough
-    case dropOff
-}
-
-private struct NavNode: Sendable {
-    let id: Int
-    let x: Double
-    let y: Double // surface topY where fighter feet stand
-    let isOneWay: Bool
-    let isJumpPad: Bool
-}
-
-private struct NavEdge: Sendable {
-    let to: Int
-    let cost: Double
-    let kind: NavEdgeKind
-    let key: Int
-}
-
-private struct NavPathStep: Sendable {
-    let fromNodeId: Int
-    let nodeId: Int
-    let edgeKind: NavEdgeKind
-    let edgeKey: Int
-}
-
-private struct ArenaNavGraph: Sendable {
-    let nodes: [NavNode]
-    let adjacency: [[NavEdge]]
-    let solidsNoBorder: [SolidBlock]
-
-    init(map: ArenaMap) {
-        var builtNodes: [NavNode] = []
-
-        // 1. Sample walkable nodes across solid floors & platforms (every ~155px)
-        for solid in map.solids where solid.kind != .border && solid.kind != .chokePillar && solid.kind != .chokeBeam && solid.rect.w >= 60 {
-            let r = solid.rect
-            let minX = max(56.0, r.minX + 32.0)
-            let maxX = min(map.width - 56.0, r.maxX - 32.0)
-            guard maxX >= minX else { continue }
-            let count = max(1, Int(ceil((maxX - minX) / 155.0)) + 1)
-            for k in 0..<count {
-                let t = count == 1 ? 0.5 : Double(k) / Double(count - 1)
-                let nx = minX + (maxX - minX) * t
-                let ny = r.maxY
-                // Skip if a solid block sits right on top of this spot
-                let bodyBox = Rect2D(x: nx - 14, y: ny + 4, w: 28, h: 40)
-                if map.solids.contains(where: { $0.rect.intersects(bodyBox) }) { continue }
-                builtNodes.append(NavNode(id: builtNodes.count, x: nx, y: ny, isOneWay: false, isJumpPad: false))
-            }
-        }
-
-        // 2. Sample walkable nodes on every one-way grate
-        for plat in map.oneWayPlatforms where plat.rect.w >= 50 {
-            let r = plat.rect
-            let minX = max(56.0, r.minX + 26.0)
-            let maxX = min(map.width - 56.0, r.maxX - 26.0)
-            guard maxX >= minX else { continue }
-            let count = max(1, Int(ceil((maxX - minX) / 155.0)) + 1)
-            for k in 0..<count {
-                let t = count == 1 ? 0.5 : Double(k) / Double(count - 1)
-                let nx = minX + (maxX - minX) * t
-                builtNodes.append(NavNode(id: builtNodes.count, x: nx, y: r.maxY, isOneWay: true, isJumpPad: false))
-            }
-        }
-
-        // 3. Add a dedicated node at every Jump Pad center
-        for pad in map.jumpPads {
-            builtNodes.append(NavNode(id: builtNodes.count, x: pad.rect.midX, y: pad.rect.minY, isOneWay: false, isJumpPad: true))
-        }
-
-        // 4. Build directed platformer traversal edges
-        var adj: [[NavEdge]] = Array(repeating: [], count: builtNodes.count)
-        let solidsNoBorder = map.solids.filter { $0.kind != .border }
-
-        func hasWallBetween(_ a: NavNode, _ b: NavNode) -> Bool {
-            let lx = min(a.x, b.x) + 6
-            let rx = max(a.x, b.x) - 6
-            guard rx > lx else { return false }
-            let midY = max(a.y, b.y) + 14
-            let probe = Rect2D(x: lx, y: midY, w: rx - lx, h: 24)
-            return solidsNoBorder.contains { $0.kind != .floor && $0.rect.h >= 34 && $0.rect.intersects(probe) }
-        }
-
-        func hasSolidCeilingAbove(_ x: Double, fromY: Double, toY: Double) -> Bool {
-            guard toY > fromY + 10 else { return false }
-            let probe = Rect2D(x: x - 16, y: fromY + 34, w: 32, h: (toY - fromY) - 18)
-            return solidsNoBorder.contains { $0.rect.intersects(probe) }
-        }
-
-        for i in 0..<builtNodes.count {
-            let a = builtNodes[i]
-
-            for j in 0..<builtNodes.count where i != j {
-                let b = builtNodes[j]
-                let dx = b.x - a.x
-                let adx = abs(dx)
-                let dy = b.y - a.y
-                let dist = hypot(dx, dy)
-                let key = i * 10000 + j
-
-                // A. Horizontal Walk on same tier
-                if abs(dy) <= 18 && adx <= 210 {
-                    if !hasWallBetween(a, b) {
-                        adj[i].append(NavEdge(to: j, cost: dist, kind: .walk, key: key))
-                        continue
-                    }
-                }
-
-                // B. Jump Pad high launch (only if vertical launch shaft at a.x is clear of solids up to b.y!)
-                if a.isJumpPad && dy > 70 && dy <= 470 && adx <= 320 {
-                    if !hasSolidCeilingAbove(a.x, fromY: a.y, toY: b.y + 12) {
-                        adj[i].append(NavEdge(to: j, cost: dist * 0.72, kind: .jumpPad, key: key))
-                    }
-                    continue
-                }
-
-                // C. Drop straight through a one-way grate
-                if a.isOneWay && dy < -50 && dy >= -280 && adx <= 120 {
-                    adj[i].append(NavEdge(to: j, cost: dist * 0.90, kind: .dropThrough, key: key))
-                    continue
-                }
-
-                // D. Drop off a ledge to a lower platform
-                if dy < -40 && dy >= -300 && adx <= 230 && adx >= 20 {
-                    if !hasWallBetween(a, b) {
-                        adj[i].append(NavEdge(to: j, cost: dist * 0.95, kind: .dropOff, key: key))
-                        continue
-                    }
-                }
-
-                // E. Single or Double Jump up / across gap:
-                // Never jump straight up into a solid underside! Takeoff x must be clear up to b.y + 24.
-                if dy >= -35 && dy <= 212 && adx <= 245 {
-                    let takeoffClear = !hasSolidCeilingAbove(a.x, fromY: a.y, toY: max(a.y + 85, b.y + 24))
-                    let midX = (a.x + b.x) * 0.5
-                    let midClear = !hasSolidCeilingAbove(midX, fromY: a.y + 20, toY: b.y - 4)
-                    // Also cannot jump straight up into an overhead solid ceiling from directly underneath it (low floor mounds <= 72px are fine!)
-                    let solidUndersideBlocked = (!b.isOneWay && dy > 76 && adx < 55)
-                    if takeoffClear && midClear && !solidUndersideBlocked {
-                        adj[i].append(NavEdge(to: j, cost: dist * 1.15 + max(0, dy) * 0.22, kind: .jump, key: key))
-                    }
-                }
-            }
-        }
-
-        self.nodes = builtNodes
-        self.adjacency = adj
-        self.solidsNoBorder = solidsNoBorder
-    }
-
-    func nearestNode(x: Double, y: Double) -> Int? {
-        var bestIdx: Int?
-        var bestScore = Double.greatestFiniteMagnitude
-        for node in nodes {
-            // Weight vertical difference higher so we strongly prefer a node on our current floor,
-            // and heavily penalize nodes separated from (x, y) by a solid floor/ceiling!
-            var score = abs(node.x - x) + abs(node.y - y) * 2.2
-            let loY = min(y, node.y) + 8
-            let hiY = max(y, node.y) - 4
-            if hiY > loY + 6 {
-                let probe = Rect2D(x: min(x, node.x) - 4, y: loY, w: max(8, abs(node.x - x) + 8), h: hiY - loY)
-                if solidsNoBorder.contains(where: { $0.rect.intersects(probe) }) {
-                    score += 1200.0
-                }
-            }
-            if score < bestScore {
-                bestScore = score
-                bestIdx = node.id
-            }
-        }
-        return bestIdx
-    }
-
-    func findPath(fromX: Double, fromY: Double, toX: Double, toY: Double, blockedEdgeKeys: Set<Int>) -> [NavPathStep] {
-        guard let start = nearestNode(x: fromX, y: fromY),
-              let goal = nearestNode(x: toX, y: toY)
-        else {
-            return []
-        }
-        if start == goal {
-            return [NavPathStep(fromNodeId: start, nodeId: goal, edgeKind: .walk, edgeKey: -1)]
-        }
-
-        let n = nodes.count
-        var gScore = Array(repeating: Double.greatestFiniteMagnitude, count: n)
-        var fScore = Array(repeating: Double.greatestFiniteMagnitude, count: n)
-        var cameFrom = Array(repeating: -1, count: n)
-        var edgeKindUsed = Array(repeating: NavEdgeKind.walk, count: n)
-        var edgeKeyUsed = Array(repeating: -1, count: n)
-        var closed = Array(repeating: false, count: n)
-
-        let goalNode = nodes[goal]
-        gScore[start] = 0
-        fScore[start] = hypot(goalNode.x - nodes[start].x, goalNode.y - nodes[start].y)
-
-        var open: [Int] = [start]
-        var expansions = 0
-
-        while !open.isEmpty && expansions < 480 {
-            expansions += 1
-            var bestPos = 0
-            var bestF = fScore[open[0]]
-            for idx in 1..<open.count {
-                let f = fScore[open[idx]]
-                if f < bestF {
-                    bestF = f
-                    bestPos = idx
-                }
-            }
-            let current = open.remove(at: bestPos)
-            if current == goal { break }
-            if closed[current] { continue }
-            closed[current] = true
-
-            for edge in adjacency[current] {
-                if closed[edge.to] { continue }
-                let penalty = blockedEdgeKeys.contains(edge.key) ? 900.0 : 0.0
-                let tentativeG = gScore[current] + edge.cost + penalty
-                if tentativeG < gScore[edge.to] {
-                    cameFrom[edge.to] = current
-                    edgeKindUsed[edge.to] = edge.kind
-                    edgeKeyUsed[edge.to] = edge.key
-                    gScore[edge.to] = tentativeG
-                    let nextNode = nodes[edge.to]
-                    fScore[edge.to] = tentativeG + hypot(goalNode.x - nextNode.x, goalNode.y - nextNode.y)
-                    if !open.contains(edge.to) {
-                        open.append(edge.to)
-                    }
-                }
-            }
-        }
-
-        guard cameFrom[goal] != -1 else {
-            return []
-        }
-        var steps: [NavPathStep] = []
-        var cur = goal
-        while cur != start && cur != -1 {
-            let prev = cameFrom[cur]
-            steps.append(NavPathStep(fromNodeId: prev, nodeId: cur, edgeKind: edgeKindUsed[cur], edgeKey: edgeKeyUsed[cur]))
-            cur = prev
-        }
-        steps.reverse()
-        return steps
     }
 }

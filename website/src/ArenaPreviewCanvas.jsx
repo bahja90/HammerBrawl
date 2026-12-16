@@ -79,16 +79,28 @@ const PLAYABLE_HEROES = [
   },
 ];
 
-// Lightweight Web Audio API arcade SFX synthesizer (zero external assets!)
+// Lightweight Web Audio API arcade SFX synthesizer (zero external assets, strictly user-gesture gated!)
 function createWebSFX() {
   let ctx = null;
+  let unlocked = false;
+  if (typeof window !== 'undefined') {
+    const unlock = () => {
+      unlocked = true;
+      if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+  }
   const ensure = () => {
+    if (!unlocked && !(typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive)) {
+      return null;
+    }
     if (!ctx && typeof window !== 'undefined') {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) ctx = new AC();
     }
-    if (ctx && ctx.state === 'suspended') ctx.resume();
-    return ctx;
+    if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx && ctx.state === 'running' ? ctx : null;
   };
   return (kind) => {
     const ac = ensure();
